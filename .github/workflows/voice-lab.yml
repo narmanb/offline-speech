@@ -1,0 +1,63 @@
+name: Voice Lab build
+on:
+  workflow_dispatch:
+  push:
+    branches: [voice-lab]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/prnui.mjs
+      - run: node scripts/prepare-english-voices.mjs
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: voice-lab-model-${{ hashFiles('src/model-integrity.mjs') }}
+      - uses: actions/cache@v4
+        with:
+          path: vendor
+          key: voice-lab-vendor-${{ hashFiles('src/assets.mjs', 'src/library-sources.mjs') }}
+      - run: npm run test:unit
+      - run: npm run download-assets
+      - run: npm run build
+      - name: Install browser
+        run: |
+          node --input-type=module <<'JS'
+          import { install, Browser, detectBrowserPlatform } from '@puppeteer/browsers';
+          import fs from 'node:fs';
+          import { PUPPETEER_REVISIONS } from 'puppeteer-core';
+          const browser = await install({ browser: Browser.CHROME, buildId: PUPPETEER_REVISIONS.chrome, platform: detectBrowserPlatform(), cacheDir: process.env.RUNNER_TEMP + '/offline-speech-browser' });
+          fs.appendFileSync(process.env.GITHUB_ENV, 'CHROME_PATH=' + browser.executablePath + '\n');
+          JS
+      - run: npm run test:e2e
+        env:
+          CHROME_NO_SANDBOX: '1'
+      - name: Prepare distribution
+        working-directory: dist
+        run: |
+          cp ../THIRD_PARTY_NOTICES.txt .
+          tar -czf offline-speech-hosted.tar.gz -C hosted .
+          sha256sum offline-speech.html offline-speech-hosted.tar.gz *-source.tar.gz espeak-ng-*.tar.gz SOURCE_README.txt > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voice-lab-28-voices
+          path: |
+            dist/offline-speech.html
+            dist/offline-speech-hosted.tar.gz
+            dist/SOURCE_README.txt
+            dist/SHA256SUMS
+            dist/THIRD_PARTY_NOTICES.txt
+            dist/*-source.tar.gz
+            dist/espeak-ng-*.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
