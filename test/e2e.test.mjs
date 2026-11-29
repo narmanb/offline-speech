@@ -127,7 +127,7 @@ test("the standalone application works offline", { timeout: 600_000 }, async (t)
       const original = KokoroTTS.prototype.generate;
       window.testCalls = [];
       KokoroTTS.prototype.generate = function (text, options) {
-        const call = { text, voice: options.voice };
+        const call = { text, voice: options.voice, speed: options.speed ?? 1 };
         window.testCalls.push(call);
         return original.call(this, text, options).then((out) => { call.samples = out.audio.length; return out; });
       };
@@ -194,6 +194,30 @@ test("the standalone application works offline", { timeout: 600_000 }, async (t)
       assert.equal(bytes.length, wav.totalBytes);
       assert.equal(createHash("sha256").update(bytes).digest("hex"), wav.hash);
       await cdp.detach();
+    });
+
+    await t.test("real Kokoro obeys script commands offline and rejects unsupported tags", async () => {
+      await page.evaluate(() => { window.testCalls = []; });
+      await setInput(page, "[pitch+1] Hello.");
+      await page.click("#speak");
+      assert.match(await page.$eval("#status", el => el.textContent), /unsupported or invalid command/);
+      assert.equal(await page.evaluate(() => window.testCalls.length), 0);
+      await setInput(page, "[pause=100ms] Hello there. [speed=75%,volume=50%,voice=am_fenrir][pause=250ms] This is another voice. [pause=50ms]");
+      await page.$eval("#text", el => el.dispatchEvent(new Event("input", {bubbles:true})));
+      assert.match(await page.$eval("#script-diagnostics", el => el.textContent), /validated/);
+      await page.click("#speak");
+      assert.match(await waitForEnd(page), /^Done/);
+      const calls = await page.evaluate(() => window.testCalls);
+      assert.deepEqual(calls.map(c=>[c.text,c.voice,c.speed]), [["Hello there.","af_heart",1],["This is another voice.","am_fenrir",0.75]]);
+      const wav = await inspectWav(page);
+      assertWav(wav);
+      assert.equal(wav.dataBytes / 2, calls[0].samples + calls[1].samples + 9600);
+      assert.equal(await page.evaluate(async ([a,b]) => {
+        const data = new DataView(await (await fetch(document.getElementById("download").href)).arrayBuffer());
+        const zero = (start, n) => Array.from({length:n},(_,i)=>data.getInt16(44+(start+i)*2,true)).every(x=>x===0);
+        return zero(0,2400) && zero(2400+a,6000) && zero(8400+a+b,1200);
+      }, calls.map(c=>c.samples)), true);
+      assert.match(await page.$eval("#script-diagnostics", el => el.textContent), /Rendered successfully/);
     });
 
     // Use controlled inference responses for deterministic failure and race tests.

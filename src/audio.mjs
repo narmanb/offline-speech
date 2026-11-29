@@ -119,7 +119,7 @@ export function setupSpeechForm() {
   details.append(summary, help, example, preview);
   text.closest(".field").after(details);
   const validate = () => {
-    try { preview.textContent = describeSpeechScript(parseSpeechScript(text.value)); }
+    try { const script = parseSpeechScript(text.value); preview.textContent = describeSpeechScript(script); if (script) details.open = true; }
     catch (error) { preview.textContent = error.message; details.open = true; }
   };
   text.addEventListener("input", validate);
@@ -290,7 +290,7 @@ export async function generateSpeechPieces(tts, plan, voice, report, isCancelled
     }
     if (isCancelled()) { emit("cancelled"); return null; }
     if (plan.script?.trailingPauseMs) pieces.push(new Float32Array(Math.round(sampleRate * plan.script.trailingPauseMs / 1000)));
-    if (plan.script) emit("script-applied", { scriptSummary: "Rendered successfully: " + plan.script.commands.length + " validated command group(s); speed and voice passed to Kokoro, volume gain and requested silence applied to PCM. Settings that were overridden before speech use the last value. Kokoro may add its own natural pauses." });
+    if (plan.script) emit("script-applied", { scriptPlan: describeSpeechScript(plan.script), scriptSummary: "Rendered successfully: " + plan.script.commands.length + " validated command group(s); speed and voice passed to Kokoro, volume gain and requested silence applied to PCM. Settings that were overridden before speech use the last value. Kokoro may add its own natural pauses." });
     emit("encoding");
     return { pieces, sampleRate, ...(plan.script ? { gapSeconds: 0 } : {}) };
   } catch (error) { emit("error"); throw error; }
@@ -302,7 +302,7 @@ export function renderSpeechProgress(event) {
   const { stage, totalWords, completedWords, sentence, totalSentences, phonemized, totalChunks } = event;
   if (stage === "script-applied") {
     const preview = $("script-diagnostics");
-    if (preview) preview.textContent += "\n" + event.scriptSummary;
+    if (preview) { preview.textContent = event.scriptPlan + "\n\n" + event.scriptSummary; preview.closest("details").open = true; }
     return "Script controls applied; preparing WAV.";
   }
   if (stage === "split") {
