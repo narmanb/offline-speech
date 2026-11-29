@@ -133,7 +133,12 @@ test("the standalone application works offline", { timeout: 600_000 }, async (t)
       };
     });
 
-    for (const { id } of VOICES) {
+    // Test every voice, keeping Heart last so the replay test below starts with
+    // a known cached clip even when the voice catalog exceeds the 10-entry LRU.
+    const voiceTestOrder = [...VOICES.filter(({ id }) => id !== "af_heart"), ...VOICES.filter(({ id }) => id === "af_heart")];
+    assert.equal(voiceTestOrder.length, VOICES.length);
+    assert.equal(voiceTestOrder.at(-1)?.id, "af_heart");
+    for (const { id } of voiceTestOrder) {
       await t.test(`${id} produces a non-silent WAV offline`, async () => {
         await setInput(page, "Hello from our offline speech test.", id);
         await page.click("#speak");
