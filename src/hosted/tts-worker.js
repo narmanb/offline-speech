@@ -36,7 +36,7 @@ self.addEventListener("message", async ({ data }) => {
         progress => self.postMessage({ type: "progress", ...progress }), () => cancelled);
       if (!result) { self.postMessage({ type: "cancelled" }); return; }
       const { pieces, sampleRate: rate } = result;
-      const wav = encodeWav(pieces, rate);
+      const wav = encodeWav(pieces, rate, result.gapSeconds ?? 0.15);
       self.postMessage({ type: "done", text: data.text, voice: data.voice, wav, sampleRate: rate, duration: (wav.size - 44) / 2 / rate, elapsed: (performance.now() - started) / 1000 });
     }
   } catch (error) {

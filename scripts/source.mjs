@@ -11,7 +11,7 @@ import { verifyFile } from "./files.mjs";
 import { PRNUI_SOURCE_FILES } from "./prnui.mjs";
 
 export const OWN_SOURCE_ARCHIVE = "offline-speech-source.tar.gz";
-export const REPOSITORY = "https://github.com/dimacurrentai/offline-speech";
+export const REPOSITORY = "https://github.com/narmanb/offline-speech";
 export const ESPEAK_NG_SOURCE_ARCHIVE = path.basename(ESPEAK_NG_SOURCE.file);
 export const SOURCE_ARCHIVES = [ESPEAK_NG_SOURCE, ...LIBRARY_SOURCE_ARCHIVES];
 export const SOURCE_ARCHIVE_NAMES = [OWN_SOURCE_ARCHIVE, ...SOURCE_ARCHIVES.map(asset => path.basename(asset.file))];

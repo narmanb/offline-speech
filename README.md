@@ -209,3 +209,7 @@ Run `node --test test/updates.test.mjs` for the small-payload Chrome regression:
 two releases, a legacy payload cache, two open tabs, reused files, retained text,
 offline reload, and explicit deletion. It creates and tears down its own HTTP
 server and browser. `npm run test:e2e` includes this test alongside real speech.
+
+## Voice Lab branch: speech scripting v0.1
+
+Supported commands: `[speed=75%]`, `[volume=60%]`, `[speed+25%,volume-10%]`, `[pause=500ms]`, `[voice=am_fenrir]`, `[reset]`. Use full Kokoro English voice IDs. Settings persist until changed or reset; relative changes use percentage points, last value wins. Speed 50–200%, volume 0–100%, pauses 0–10s each and 120s total. Pauses insert exact digital silence in addition to any silence in model output. Separate spans are synthesized separately, which can affect prosody. The script validator reserves square brackets and rejects unsupported commands, including pitch, stress, emotions and mid-word edits. Diagnostics preview effective settings, and the renderer reports completion. Unmarked text uses the unchanged upstream synthesis path. GPL-3.0-or-later and existing notices remain in effect.

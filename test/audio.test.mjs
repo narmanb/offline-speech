@@ -193,3 +193,38 @@ test("playback reports genuine policy blocks separately from unsupported audio",
   assert.match(message, /playback failed: Unsupported audio format/);
   assert.ok(!message.includes("blocked"));
 });
+
+
+test("script compiler validates persistent controls, command stacks, reset and pauses", async () => {
+  const { parseSpeechScript, planSpeech, speechInputError } = await import("../src/audio.mjs");
+  assert.equal(parseSpeechScript("Ordinary text."), null);
+  const text = "[pause=200ms] Hello. [speed=75%,volume=60%] Quiet. [speed+25%,voice=am_fenrir][pause=.5s] More.";
+  assert.match(speechInputError(text), /invalid command/);
+  const script = parseSpeechScript(text.replace("=.5s", "=0.5s") + " [reset] Normal. [pause=1s]");
+  assert.equal(script.spans.length, 4);
+  assert.deepEqual(script.spans.map(s => [s.speed,s.volume,s.voice,s.pauseBeforeMs]), [[1,1,null,200],[0.75,0.6,null,0],[1,0.6,"am_fenrir",500],[1,1,null,0]]);
+  assert.equal(script.trailingPauseMs,1000);
+  assert.equal(planSpeech("[speed=75%] One two. [reset] Three.").totalWords,3);
+  for (const bad of ["bana[volume=50%]na", "[pitch+1] Hello", "[angry] Hi", "[voice=notreal] Hi", "[speed=20%] Hi", "[volume+50%] Hi", "[pause=15s] Hi", "hello [reset]", "[pause=1s]", "hello [oops", "hello ]"]) {
+    assert.ok(speechInputError(bad), bad);
+    assert.throws(() => parseSpeechScript(bad), /Script/);
+  }
+});
+
+test("script rendering uses exact inserted PCM silence, voice, speed and gain", async () => {
+  const { planSpeech, generateSpeechPieces, encodeWav } = await import("../src/audio.mjs");
+  const calls = [], events = [];
+  const model = { async generate(text, opts) {
+    calls.push([text,opts.voice,opts.speed]);
+    opts.onPhonemes("test");
+    return {audio:new Float32Array([0.5,-0.5]),sampling_rate:24000};
+  }};
+  const result = await generateSpeechPieces(model,planSpeech("[pause=10ms] Hello. [volume=50%,speed=150%,voice=bm_lewis][pause=20ms] Goodbye. [pause=30ms]"),"af_heart", e=>events.push(e));
+  assert.deepEqual(calls,[["Hello.","af_heart",1],["Goodbye.","bm_lewis",1.5]]);
+  assert.deepEqual(result.pieces.map(p=>p.length),[240,2,480,2,720]);
+  assert.deepEqual([...result.pieces[3]],[0.25,-0.25]);
+  assert.ok([0,2,4].every(i=>result.pieces[i].every(n=>n===0)));
+  assert.equal(result.gapSeconds,0);
+  assert.equal(encodeWav(result.pieces,result.sampleRate,result.gapSeconds).size,44+1444*2);
+  assert.equal(events.filter(e=>e.stage==="script-applied").length,1);
+});

@@ -111,7 +111,7 @@
       const result = await generateSpeechPieces(tts, plan, voice, event => setStatus(renderSpeechProgress(event)), () => cancelled);
       if (!result) return setStatus("Cancelled.");
       const { pieces, sampleRate } = result;
-      const wav = encodeWav(pieces, sampleRate, GAP_SECONDS);
+      const wav = encodeWav(pieces, sampleRate, result.gapSeconds ?? GAP_SECONDS);
       wavUrl = speechCache.put(text, voice, wav);
       $("audio").src = wavUrl;
       $("download").href = wavUrl;

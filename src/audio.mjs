@@ -1,9 +1,97 @@
 // Shared speech preparation, progress, and WAV helpers, also inlined by the build.
 export const MAX_TEXT_CHARS = 20_000;
 
+// Voice Lab script v0.1: strict, deterministic controls at word boundaries.
+const SCRIPT_VOICES = new Set(("af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis").split(" "));
+const SCRIPT_DEFAULTS = Object.freeze({ speed: 1, volume: 1, voice: null });
+export function parseSpeechScript(text) {
+  if (!/[\[\]]/.test(text)) return null;
+  if (text.length > MAX_TEXT_CHARS) throw Error("Script exceeds the 20,000 character limit.");
+  const tokens = [], commands = [];
+  let clean = "", cursor = 0, commandCount = 0;
+  const fail = (at, message) => { throw Error("Script character " + (at + 1) + ": " + message); };
+  for (const match of text.matchAll(/\[([^\[\]]*)\]/g)) {
+    const plain = text.slice(cursor, match.index);
+    if (/[\[\]]/.test(plain)) fail(cursor, "unmatched bracket");
+    if (plain) tokens.push({ text: plain });
+    clean += plain;
+    const position = clean.length;
+    const tag = match[0], list = match[1].split(",").map(s => s.trim().toLowerCase());
+    if (++commandCount > 100) fail(match.index, "at most 100 command groups per script");
+    if (list.some(s => !s)) fail(match.index, "empty command");
+    const ops = list.map(cmd => {
+      if (cmd === "reset") return { kind: "reset" };
+      let m = /^(speed|volume)(=|\+|-)(\d+(?:\.\d+)?)%$/.exec(cmd);
+      if (m) return { kind: m[1], operator: m[2], value: Number(m[3]) / 100 };
+      m = /^pause=(\d+(?:\.\d+)?)(ms|s)$/.exec(cmd);
+      if (m) return { kind: "pause", value: Number(m[1]) * (m[2] === "s" ? 1000 : 1) };
+      m = /^voice=([a-z_]+)$/.exec(cmd);
+      if (m) {
+        if (!SCRIPT_VOICES.has(m[1])) fail(match.index, "unknown English voice ID " + m[1]);
+        return { kind: "voice", value: m[1] };
+      }
+      fail(match.index, "unsupported or invalid command " + cmd + " (not applied)");
+    });
+    tokens.push({ ops, tag, at: match.index, position });
+    cursor = match.index + tag.length;
+  }
+  const tail = text.slice(cursor);
+  if (/[\[\]]/.test(tail)) fail(cursor, "unmatched bracket");
+  if (tail) tokens.push({ text: tail });
+  clean += tail;
+  if (!/[\p{L}\p{N}]/u.test(clean)) fail(0, "type some words to speak");
+  const spans = [];
+  let state = {...SCRIPT_DEFAULTS}, pending = "", pauseMs = 0, totalPause = 0, pendingState = false;
+  const flush = () => {
+    if (!/[\p{L}\p{N}]/u.test(pending)) {
+      if (pending.trim()) throw Error("Script: isolated punctuation at a command boundary; put it beside a spoken word.");
+      pending = ""; return;
+    }
+    spans.push({text: pending, ...state, pauseBeforeMs: pauseMs});
+    pending = ""; pauseMs = 0; pendingState = false;
+  };
+  for (const token of tokens) {
+    if (token.text !== undefined) { pending += token.text; continue; }
+    const left = clean.slice(0, token.position), right = clean.slice(token.position);
+    if (/[\p{L}\p{N}\p{M}'’_-]$/u.test(left) && /^[\p{L}\p{N}\p{M}'’_-]/u.test(right)) {
+      fail(token.at, "mid-word commands are not supported yet; pronunciation would be damaged");
+    }
+    flush();
+    for (const op of token.ops) {
+      if (op.kind === "pause") {
+        if (!(op.value >= 0 && op.value <= 10000)) fail(token.at, "pause must be 0–10 seconds");
+        totalPause += op.value;
+        if (totalPause > 120000) fail(token.at, "total inserted silence must not exceed 120 seconds");
+        pauseMs += op.value;
+      } else if (op.kind === "reset") { state = {...SCRIPT_DEFAULTS}; pendingState = true; }
+      else if (op.kind === "voice") { state.voice = op.value; pendingState = true; }
+      else {
+        const value = op.operator === "=" ? op.value : state[op.kind] + (op.operator === "+" ? op.value : -op.value);
+        const min = op.kind === "speed" ? 0.5 : 0, max = op.kind === "speed" ? 2 : 1;
+        if (value < min - 1e-9 || value > max + 1e-9) fail(token.at, op.kind + " must stay within " + (min * 100) + "–" + (max * 100) + "%");
+        state[op.kind] = Math.max(min, Math.min(max, value));
+        pendingState = true;
+      }
+    }
+    commands.push({tag: token.tag, at: token.at, ...state, pauseMs});
+  }
+  flush();
+  if (pendingState) fail(text.length - 1, "a final setting change has no speech to affect");
+  return { spans, commands, trailingPauseMs: pauseMs };
+}
+export function describeSpeechScript(script) {
+  if (!script) return "Plain text • no scripting commands.";
+  const lines = script.spans.map((span, i) => (i + 1) + ". " + (span.pauseBeforeMs ? "Insert " + span.pauseBeforeMs + " ms silence, then " : "") +
+    (span.voice ?? "selected voice") + " · speed " + Math.round(span.speed * 100) + "% · volume " + Math.round(span.volume * 100) + "% — " + span.text.trim().slice(0, 100));
+  if (script.trailingPauseMs) lines.push("End: insert " + script.trailingPauseMs + " ms silence.");
+  return script.commands.length + " command group(s) validated. Settings persist; last setting wins. Preview only, not proof of rendering.\n" + lines.join("\n");
+}
+
+
 export function speechInputError(text) {
   if (text.length > MAX_TEXT_CHARS) return "Please use at most 20,000 characters at a time.";
   if (!/[\p{L}\p{N}]/u.test(text)) return "Type something to speak.";
+  try { parseSpeechScript(text); } catch (error) { return error.message; }
   return "";
 }
 
@@ -12,6 +100,30 @@ export function setupSpeechForm() {
   text.maxLength = MAX_TEXT_CHARS;
   const label = document.querySelector('label[for="text"]');
   if (label) label.textContent = `Text to speak (up to ${MAX_TEXT_CHARS.toLocaleString("en-US")} characters)`;
+  const details = document.createElement("details");
+  const summary = document.createElement("summary");
+  summary.textContent = "Voice Lab · speech scripting v0.1";
+  const help = document.createElement("p");
+  help.textContent = "Try: Hello. [speed=75%,volume=60%] Slow and quiet. [pause=500ms][voice=am_fenrir] Another voice. [reset] Back to normal. Speed 50–200%; volume 0–100%; relative +/− percentage points; pause 0–10s; voice IDs such as af_heart. Pitch, emotions and mid-word edits are not supported yet.";
+  const preview = document.createElement("pre");
+  preview.id = "script-diagnostics";
+  preview.style.whiteSpace = "pre-wrap";
+  preview.style.overflowWrap = "anywhere";
+  preview.setAttribute("aria-live", "polite");
+  const example = document.createElement("button");
+  example.type = "button"; example.textContent = "Load script example";
+  example.addEventListener("click", () => {
+    text.value = "Hello. [speed=75%,volume=60%] Slow and quiet. [pause=500ms][voice=am_fenrir] Another voice. [reset] Back to normal.";
+    text.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  details.append(summary, help, example, preview);
+  text.closest(".field").after(details);
+  const validate = () => {
+    try { preview.textContent = describeSpeechScript(parseSpeechScript(text.value)); }
+    catch (error) { preview.textContent = error.message; details.open = true; }
+  };
+  text.addEventListener("input", validate);
+  validate();
 }
 
 // Disabled controls stay in place. The disabled look is PRN UI's `.btn--disabled` class.
@@ -103,6 +215,20 @@ export function encodeWav(pieces, sampleRate, gapSeconds = 0.15) {
 // Kokoro returns one waveform per inference call, not per-word callbacks.
 // Count words only after the corresponding sentence/chunk has really completed.
 export function planSpeech(text) {
+  const script = parseSpeechScript(text);
+  if (script) {
+    const sentences = [], chunks = [];
+    for (const span of script.spans) {
+      const part = planPlainSpeech(span.text);
+      const base = sentences.length;
+      sentences.push(...part.sentences);
+      for (const [i, chunk] of part.chunks.entries()) chunks.push({...chunk, sentence: chunk.sentence + base, speed: span.speed, volume: span.volume, voice: span.voice, silenceBeforeMs: i === 0 ? span.pauseBeforeMs : 150});
+    }
+    return { sentences, chunks, totalWords: chunks.reduce((n,c) => n + c.words, 0), script };
+  }
+  return planPlainSpeech(text);
+}
+function planPlainSpeech(text) {
   const words = new Intl.Segmenter("en", { granularity: "word" });
   const compactLength = value => value.replace(/\s/gu, "").length;
   const sentences = [], chunks = [];
@@ -144,7 +270,7 @@ export async function generateSpeechPieces(tts, plan, voice, report, isCancelled
       const position = { current: index + 1, sentence: chunk.sentence };
       emit("phonemes", position);
       let notified = false;
-      const output = await tts.generate(chunk.text, { voice, onPhonemes(phonemes) {
+      const output = await tts.generate(chunk.text, { voice: chunk.voice ?? voice, ...(plan.script ? {speed: chunk.speed} : {}), onPhonemes(phonemes) {
         if (notified || typeof phonemes !== "string") throw new Error("Invalid Kokoro phoneme-progress callback");
         notified = true;
         phonemized++;
@@ -154,15 +280,19 @@ export async function generateSpeechPieces(tts, plan, voice, report, isCancelled
       if (!output.audio?.length) throw new Error("The model returned empty audio");
       if (sampleRate !== undefined && sampleRate !== output.sampling_rate) throw new Error("The model changed sample rate between chunks");
       sampleRate = output.sampling_rate;
-      pieces.push(output.audio);
+      if (plan.script && chunk.silenceBeforeMs) pieces.push(new Float32Array(Math.round(sampleRate * chunk.silenceBeforeMs / 1000)));
+      const rendered = plan.script && chunk.volume !== 1 ? Float32Array.from(output.audio, sample => sample * chunk.volume) : output.audio;
+      pieces.push(rendered);
       completedWords += chunk.words;
       sentenceWords[chunk.sentence] += chunk.words;
       emit("completed", { ...position, sentenceWords: sentenceWords[chunk.sentence] });
       await new Promise(resolve => setTimeout(resolve, 0));
     }
     if (isCancelled()) { emit("cancelled"); return null; }
+    if (plan.script?.trailingPauseMs) pieces.push(new Float32Array(Math.round(sampleRate * plan.script.trailingPauseMs / 1000)));
+    if (plan.script) emit("script-applied", { scriptSummary: "Rendered successfully: " + plan.script.commands.length + " validated command group(s); speed and voice passed to Kokoro, volume gain and requested silence applied to PCM. Settings that were overridden before speech use the last value. Kokoro may add its own natural pauses." });
     emit("encoding");
-    return { pieces, sampleRate };
+    return { pieces, sampleRate, ...(plan.script ? { gapSeconds: 0 } : {}) };
   } catch (error) { emit("error"); throw error; }
 }
 
@@ -170,6 +300,11 @@ export async function generateSpeechPieces(tts, plan, voice, report, isCancelled
 export function renderSpeechProgress(event) {
   const $ = id => document.getElementById(id);
   const { stage, totalWords, completedWords, sentence, totalSentences, phonemized, totalChunks } = event;
+  if (stage === "script-applied") {
+    const preview = $("script-diagnostics");
+    if (preview) preview.textContent += "\n" + event.scriptSummary;
+    return "Script controls applied; preparing WAV.";
+  }
   if (stage === "split") {
     $("sentence-progress").replaceChildren(...event.sentences.map(item => {
       const li = document.createElement("li");
