@@ -205,7 +205,7 @@ test("script compiler validates persistent controls, command stacks, reset and p
   assert.deepEqual(script.spans.map(s => [s.speed,s.volume,s.voice,s.pauseBeforeMs]), [[1,1,null,200],[0.75,0.6,null,0],[1,0.6,"am_fenrir",500],[1,1,null,0]]);
   assert.equal(script.trailingPauseMs,1000);
   assert.equal(planSpeech("[speed=75%] One two. [reset] Three.").totalWords,3);
-  for (const bad of ["bana[volume=50%]na", "[pitch+1] Hello", "[angry] Hi", "[voice=notreal] Hi", "[speed=20%] Hi", "[volume+50%] Hi", "[pause=15s] Hi", "hello [reset]", "[pause=1s]", "hello [oops", "hello ]"]) {
+  for (const bad of ["bana[volume=50%]na", "[pitch+13] Hello", "[angry] Hi", "[voice=notreal] Hi", "[speed=20%] Hi", "[volume+50%] Hi", "[pause=15s] Hi", "hello [reset]", "[pause=1s]", "hello [oops", "hello ]"]) {
     assert.ok(speechInputError(bad), bad);
     assert.throws(() => parseSpeechScript(bad), /Script/);
   }
@@ -227,4 +227,39 @@ test("script rendering uses exact inserted PCM silence, voice, speed and gain", 
   assert.equal(result.gapSeconds,0);
   assert.equal(encodeWav(result.pieces,result.sampleRate,result.gapSeconds).size,44+1444*2);
   assert.equal(events.filter(e=>e.stage==="script-applied").length,1);
+});
+
+test("pitch syntax supports absolute and cumulative semitone changes, reset and bounds", async () => {
+  const { parseSpeechScript } = await import("../src/audio.mjs");
+  const p = parseSpeechScript("[pitch+3] Hello. [pitch-1.5,volume=50%] Again. [pitch=-4] Lower. [reset] Default.");
+  assert.deepEqual(p.spans.map(s=>s.pitch), [3,1.5,-4,0]);
+  assert.throws(()=>parseSpeechScript("[pitch=12][pitch+1] Hello."), /pitch must stay/);
+  assert.throws(()=>parseSpeechScript("bana[pitch-1]na"), /mid-word/);
+});
+test("pitch DSP shifts a known tone while preserving exact sample count", async () => {
+  const { shiftSpeechPitch } = await import("../src/audio.mjs");
+  const rate=24000, input=Float32Array.from({length:rate},(_,i)=>0.5*Math.sin(2*Math.PI*220*i/rate));
+  assert.equal(shiftSpeechPitch(input,rate,0),input);
+  for(const semitones of [-12,-5,3,7,12]) {
+    const output=shiftSpeechPitch(input,rate,semitones), target=220*2**(semitones/12);
+    assert.equal(output.length,input.length);
+    assert.ok(output.every(Number.isFinite));
+    let best=0, max=-1;
+    for(let hz=Math.floor(target-15);hz<=Math.ceil(target+15);hz++){
+      let re=0,im=0;
+      for(let i=4800;i<19200;i++){ const a=2*Math.PI*hz*i/rate; re+=output[i]*Math.cos(a); im+=output[i]*Math.sin(a); }
+      const power=re*re+im*im;if(power>max){max=power;best=hz;}
+    }
+    assert.ok(Math.abs(best-target)<=3, "Measured "+best+" vs expected "+target);
+  }
+  assert.ok(shiftSpeechPitch(new Float32Array(2400),rate,6).every(x=>x===0));
+  assert.throws(()=>shiftSpeechPitch(input,rate,13), /Pitch/);
+});
+test("script pitch processing changes actual PCM, not the native Kokoro speed", async () => {
+  const { planSpeech, generateSpeechPieces } = await import("../src/audio.mjs");
+  const input=Float32Array.from({length:2400},(_,i)=>0.5*Math.sin(i*0.06));
+  const model={async generate(text,options){ assert.equal(options.speed,1); options.onPhonemes("test"); return {audio:input,sampling_rate:24000}; }};
+  const output=await generateSpeechPieces(model,planSpeech("[pitch+4] Hello."),"af_heart",()=>{});
+  assert.equal(output.pieces[0].length,input.length);
+  assert.notDeepEqual(output.pieces[0],input);
 });

@@ -198,7 +198,7 @@ test("the standalone application works offline", { timeout: 600_000 }, async (t)
 
     await t.test("real Kokoro obeys script commands offline and rejects unsupported tags", async () => {
       await page.evaluate(() => { window.testCalls = []; });
-      await setInput(page, "[pitch+1] Hello.");
+      await setInput(page, "[angry] Hello.");
       await page.click("#speak");
       assert.match(await page.$eval("#status", el => el.textContent), /unsupported or invalid command/);
       assert.equal(await page.evaluate(() => window.testCalls.length), 0);
@@ -218,6 +218,24 @@ test("the standalone application works offline", { timeout: 600_000 }, async (t)
         return zero(0,2400) && zero(2400+a,6000) && zero(8400+a+b,1200);
       }, calls.map(c=>c.samples)), true);
       assert.match(await page.$eval("#script-diagnostics", el => el.textContent), /Rendered successfully/);
+    });
+
+    await t.test("pitch changes real Kokoro audio without changing duration or model speed", async () => {
+      await page.evaluate(() => { window.testCalls = []; });
+      await setInput(page, "This is a test of pitch.");
+      await page.click("#speak");
+      assert.match(await waitForEnd(page), /^Done/);
+      const normal = await inspectWav(page);
+      await setInput(page, "[pitch+5] This is a test of pitch.");
+      await page.click("#speak");
+      assert.match(await waitForEnd(page), /^Done/);
+      const shifted = await inspectWav(page);
+      assertWav(shifted);
+      const calls = await page.evaluate(() => window.testCalls);
+      assert.deepEqual(calls.map(c=>[c.text,c.speed]), [["This is a test of pitch.",1],["This is a test of pitch.",1]]);
+      assert.equal(shifted.dataBytes / 2, calls[1].samples);
+      assert.notEqual(shifted.hash,normal.hash);
+      assert.match(await page.$eval("#script-diagnostics", el => el.textContent), /duration-preserving pitch shift/);
     });
 
     // Use controlled inference responses for deterministic failure and race tests.

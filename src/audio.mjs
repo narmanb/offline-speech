@@ -1,9 +1,9 @@
 // Shared speech preparation, progress, and WAV helpers, also inlined by the build.
 export const MAX_TEXT_CHARS = 20_000;
 
-// Voice Lab script v0.1: strict, deterministic controls at word boundaries.
+// Voice Lab script v0.2: strict controls at word boundaries.
 const SCRIPT_VOICES = new Set(("af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis").split(" "));
-const SCRIPT_DEFAULTS = Object.freeze({ speed: 1, volume: 1, voice: null });
+const SCRIPT_DEFAULTS = Object.freeze({ speed: 1, volume: 1, voice: null, pitch: 0 });
 export function parseSpeechScript(text) {
   if (!/[\[\]]/.test(text)) return null;
   if (text.length > MAX_TEXT_CHARS) throw Error("Script exceeds the 20,000 character limit.");
@@ -23,6 +23,8 @@ export function parseSpeechScript(text) {
       if (cmd === "reset") return { kind: "reset" };
       let m = /^(speed|volume)(=|\+|-)(\d+(?:\.\d+)?)%$/.exec(cmd);
       if (m) return { kind: m[1], operator: m[2], value: Number(m[3]) / 100 };
+      m = /^pitch(?:(=)([+-]?\d+(?:\.\d+)?)|([+-])(\d+(?:\.\d+)?))$/.exec(cmd);
+      if (m) return { kind: "pitch", operator: m[1] ?? m[3], value: Number(m[2] ?? m[4]) };
       m = /^pause=(\d+(?:\.\d+)?)(ms|s)$/.exec(cmd);
       if (m) return { kind: "pause", value: Number(m[1]) * (m[2] === "s" ? 1000 : 1) };
       m = /^voice=([a-z_]+)$/.exec(cmd);
@@ -65,7 +67,11 @@ export function parseSpeechScript(text) {
         pauseMs += op.value;
       } else if (op.kind === "reset") { state = {...SCRIPT_DEFAULTS}; pendingState = true; }
       else if (op.kind === "voice") { state.voice = op.value; pendingState = true; }
-      else {
+      else if (op.kind === "pitch") {
+        const value = op.operator === "=" ? op.value : state.pitch + (op.operator === "+" ? op.value : -op.value);
+        if (!Number.isFinite(value) || Math.abs(value) > 12 + 1e-9) fail(token.at, "pitch must stay within -12 to +12 semitones");
+        state.pitch = Math.max(-12, Math.min(12, value)); pendingState = true;
+      } else {
         const value = op.operator === "=" ? op.value : state[op.kind] + (op.operator === "+" ? op.value : -op.value);
         const min = op.kind === "speed" ? 0.5 : 0, max = op.kind === "speed" ? 2 : 1;
         if (value < min - 1e-9 || value > max + 1e-9) fail(token.at, op.kind + " must stay within " + (min * 100) + "–" + (max * 100) + "%");
@@ -82,7 +88,7 @@ export function parseSpeechScript(text) {
 export function describeSpeechScript(script) {
   if (!script) return "Plain text • no scripting commands.";
   const lines = script.spans.map((span, i) => (i + 1) + ". " + (span.pauseBeforeMs ? "Insert " + span.pauseBeforeMs + " ms silence, then " : "") +
-    (span.voice ?? "selected voice") + " · speed " + Math.round(span.speed * 100) + "% · volume " + Math.round(span.volume * 100) + "% — " + span.text.trim().slice(0, 100));
+    (span.voice ?? "selected voice") + " · speed " + Math.round(span.speed * 100) + "% · volume " + Math.round(span.volume * 100) + "% · pitch " + (span.pitch > 0 ? "+" : "") + span.pitch.toFixed(2).replace(/\.?0+$/, "") + " st — " + span.text.trim().slice(0, 100));
   if (script.trailingPauseMs) lines.push("End: insert " + script.trailingPauseMs + " ms silence.");
   return script.commands.length + " command group(s) validated. Settings persist; last setting wins. Preview only, not proof of rendering.\n" + lines.join("\n");
 }
@@ -102,9 +108,9 @@ export function setupSpeechForm() {
   if (label) label.textContent = `Text to speak (up to ${MAX_TEXT_CHARS.toLocaleString("en-US")} characters)`;
   const details = document.createElement("details");
   const summary = document.createElement("summary");
-  summary.textContent = "Voice Lab · speech scripting v0.1";
+  summary.textContent = "Voice Lab · speech scripting v0.2";
   const help = document.createElement("p");
-  help.textContent = "Try: Hello. [speed=75%,volume=60%] Slow and quiet. [pause=500ms][voice=am_fenrir] Another voice. [reset] Back to normal. Speed 50–200%; volume 0–100%; relative +/− percentage points; pause 0–10s; voice IDs such as af_heart. Pitch, emotions and mid-word edits are not supported yet.";
+  help.textContent = "Try: Hello. [speed=75%,volume=60%] Slow and quiet. [pause=500ms][voice=am_fenrir] Another voice. [reset] Back to normal. Speed 50–200%; volume 0–100%; relative +/− percentage points; pause 0–10s; voice IDs such as af_heart. Pitch: [pitch+3], [pitch-2], [pitch=0] in semitones, range ±12; pitch processing preserves duration but is experimental. Emotions and mid-word edits are not supported yet.";
   const preview = document.createElement("pre");
   preview.id = "script-diagnostics";
   preview.style.whiteSpace = "pre-wrap";
@@ -222,7 +228,7 @@ export function planSpeech(text) {
       const part = planPlainSpeech(span.text);
       const base = sentences.length;
       sentences.push(...part.sentences);
-      for (const [i, chunk] of part.chunks.entries()) chunks.push({...chunk, sentence: chunk.sentence + base, speed: span.speed, volume: span.volume, voice: span.voice, silenceBeforeMs: i === 0 ? span.pauseBeforeMs : 150});
+      for (const [i, chunk] of part.chunks.entries()) chunks.push({...chunk, sentence: chunk.sentence + base, speed: span.speed, volume: span.volume, voice: span.voice, pitch: span.pitch, silenceBeforeMs: i === 0 ? span.pauseBeforeMs : 150});
     }
     return { sentences, chunks, totalWords: chunks.reduce((n,c) => n + c.words, 0), script };
   }
@@ -256,6 +262,81 @@ function planPlainSpeech(text) {
   return { sentences, chunks, totalWords: chunks.reduce((sum, chunk) => sum + chunk.words, 0) };
 }
 
+export function shiftSpeechPitch(samples, sampleRate, semitones) {
+  if (!Number.isFinite(semitones) || Math.abs(semitones) > 12) throw Error("Pitch must be within ±12 semitones.");
+  if (semitones === 0) return samples;
+  if (!Number.isFinite(sampleRate) || sampleRate < 8000 || samples.length < 64) throw Error("Audio is too short or has an unsupported sample rate for pitch shifting.");
+  // Band-limited resampling changes pitch and duration; WSOLA restores duration.
+  // The windowed-sinc table avoids expensive trigonometry per audio sample.
+  const ratio = 2 ** (semitones / 12), length = Math.max(2, Math.round(samples.length / ratio));
+  const pitched = new Float32Array(length), phases = 128, radius = 12, taps = radius * 2;
+  const table = new Float64Array(phases * taps), cutoff = Math.min(1, 1 / ratio) * 0.95;
+  for (let phase = 0; phase < phases; phase++) {
+    let sum = 0;
+    for (let k = 0; k < taps; k++) {
+      const x = k - radius + 1 - phase / phases;
+      const z = Math.PI * cutoff * x;
+      const w = Math.abs(x) < radius ? 0.5 + 0.5 * Math.cos(Math.PI * x / radius) : 0;
+      const v = cutoff * (Math.abs(z) < 1e-10 ? 1 : Math.sin(z) / z) * w;
+      table[phase*taps+k] = v; sum += v;
+    }
+    for (let k = 0; k < taps; k++) table[phase*taps+k] /= sum;
+  }
+  for (let i = 0; i < length; i++) {
+    const pos = i * ratio, base = Math.floor(pos);
+    const phase = Math.min(phases-1, Math.floor((pos-base)*phases));
+    let sum = 0;
+    for (let k = 0; k < taps; k++) {
+      const j = Math.max(0, Math.min(samples.length-1, base+k-radius+1));
+      sum += samples[j] * table[phase*taps+k];
+    }
+    pitched[i] = sum;
+  }
+  // Waveform-similarity overlap-add. Keep both endpoints anchored and search
+  // around the ideal analysis position for a phase-aligned overlap.
+  const output = new Float32Array(samples.length);
+  const frame = Math.max(8, Math.min(Math.round(sampleRate * 0.04), Math.floor(length/2), Math.floor(output.length/2)));
+  const hop = Math.max(4, Math.floor(frame/2)), search = Math.round(sampleRate*0.015);
+  const end = output.length-frame, sourceEnd = length-frame;
+  output.set(pitched.subarray(0, frame));
+  let previous = 0;
+  while (previous < end) {
+    const dest = Math.min(end, previous+hop), overlap = previous+frame-dest;
+    const ideal = Math.round(dest*sourceEnd/end);
+    let best = ideal, bestScore = -Infinity;
+    if (dest !== end) {
+      const lo = Math.max(0,ideal-search), hi = Math.min(sourceEnd,ideal+search);
+      const score = (p, stride) => {
+        let dot=0, aa=0, bb=0;
+        for(let k=0;k<overlap;k+=stride) {
+          const a=output[dest+k], b=pitched[p+k];
+          dot+=a*b; aa+=a*a; bb+=b*b;
+        }
+        return aa*bb < 1e-14 ? -Math.abs(p-ideal)*0.00001 :
+          dot/Math.sqrt(aa*bb) - 0.02*Math.abs(p-ideal)/Math.max(1,search);
+      };
+      for(let p=lo;p<=hi;p+=4) {
+        const s=score(p,4);
+        if(s>bestScore){bestScore=s;best=p;}
+      }
+      const coarse=best; bestScore=-Infinity;
+      for(let p=Math.max(lo,coarse-4);p<=Math.min(hi,coarse+4);p++){
+        const s=score(p,1);
+        if(s>bestScore){bestScore=s;best=p;}
+      }
+    } else best=sourceEnd;
+    for(let k=0;k<frame;k++){
+      const b=pitched[best+k];
+      if(k<overlap){
+        const w=0.5-0.5*Math.cos(Math.PI*k/Math.max(1,overlap-1));
+        output[dest+k]=output[dest+k]*(1-w)+b*w;
+      } else output[dest+k]=b;
+    }
+    previous=dest;
+  }
+  return output;
+}
+
 export async function generateSpeechPieces(tts, plan, voice, report, isCancelled = () => false) {
   const { sentences, chunks, totalWords } = plan;
   if (!chunks.length) throw new Error("Type something to speak");
@@ -281,7 +362,8 @@ export async function generateSpeechPieces(tts, plan, voice, report, isCancelled
       if (sampleRate !== undefined && sampleRate !== output.sampling_rate) throw new Error("The model changed sample rate between chunks");
       sampleRate = output.sampling_rate;
       if (plan.script && chunk.silenceBeforeMs) pieces.push(new Float32Array(Math.round(sampleRate * chunk.silenceBeforeMs / 1000)));
-      const rendered = plan.script && chunk.volume !== 1 ? Float32Array.from(output.audio, sample => sample * chunk.volume) : output.audio;
+      const shifted = chunk.pitch ? shiftSpeechPitch(output.audio, sampleRate, chunk.pitch) : output.audio;
+      const rendered = plan.script && chunk.volume !== 1 ? Float32Array.from(shifted, sample => sample * chunk.volume) : shifted;
       pieces.push(rendered);
       completedWords += chunk.words;
       sentenceWords[chunk.sentence] += chunk.words;
@@ -290,7 +372,7 @@ export async function generateSpeechPieces(tts, plan, voice, report, isCancelled
     }
     if (isCancelled()) { emit("cancelled"); return null; }
     if (plan.script?.trailingPauseMs) pieces.push(new Float32Array(Math.round(sampleRate * plan.script.trailingPauseMs / 1000)));
-    if (plan.script) emit("script-applied", { scriptPlan: describeSpeechScript(plan.script), scriptSummary: "Rendered successfully: " + plan.script.commands.length + " validated command group(s); speed and voice passed to Kokoro, volume gain and requested silence applied to PCM. Settings that were overridden before speech use the last value. Kokoro may add its own natural pauses." });
+    if (plan.script) emit("script-applied", { scriptPlan: describeSpeechScript(plan.script), scriptSummary: "Rendered successfully: " + plan.script.commands.length + " validated command group(s); speed and voice passed to Kokoro, duration-preserving pitch shift (when requested), volume gain and requested silence applied to PCM. Settings that were overridden before speech use the last value. Kokoro may add its own natural pauses." });
     emit("encoding");
     return { pieces, sampleRate, ...(plan.script ? { gapSeconds: 0 } : {}) };
   } catch (error) { emit("error"); throw error; }
