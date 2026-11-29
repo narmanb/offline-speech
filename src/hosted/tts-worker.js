@@ -1,8 +1,9 @@
 import { MANIFEST } from "./manifest.js";
 import { urlFor, readAsset, resolveAsset } from "./storage.js";
-import { planSpeech, generateSpeechPieces, encodeWav, MAX_TEXT_CHARS } from "./audio.js";
+import { planSpeech, generateSpeechPieces, encodeWav, MAX_TEXT_CHARS, createKokoroEngine, createEngineRegistry } from "./audio.js";
 
-let tts, busy = false, cancelled = false;
+const engines = createEngineRegistry();
+let engine, busy = false, cancelled = false;
 const realFetch = self.fetch.bind(self);
 self.fetch = async (input, init) => {
   const url = input instanceof Request ? input.url : String(input);
@@ -26,13 +27,16 @@ self.addEventListener("message", async ({ data }) => {
       env.backends.onnx.wasm.wasmPaths = { mjs: assetUrl("ort.mjs"), wasm: assetUrl("ort.wasm") };
       env.backends.onnx.wasm.numThreads = 1;
       const { KokoroTTS } = await import(assetUrl("kokoro-js"));
-      tts = await KokoroTTS.from_pretrained(MANIFEST.modelId, { dtype: "q8", device: "wasm" });
+      const tts = await KokoroTTS.from_pretrained(MANIFEST.modelId, { dtype: "q8", device: "wasm" });
+      engines.unregister("kokoro");
+      engines.register(createKokoroEngine(tts));
+      engine = engines.get("kokoro");
       self.postMessage({ type: "ready" });
     } else if (data.type === "speak") {
-      if (!tts) throw new Error("Load the model first");
+      if (!engine) throw new Error("Load the model first");
       if (data.text.length > MAX_TEXT_CHARS) throw new Error("Please use at most 20,000 characters at a time.");
       const started = performance.now();
-      const result = await generateSpeechPieces(tts, planSpeech(data.text), data.voice,
+      const result = await generateSpeechPieces(engine, planSpeech(data.text,new Set(engine.voices)), data.voice,
         progress => self.postMessage({ type: "progress", ...progress }), () => cancelled);
       if (!result) { self.postMessage({ type: "cancelled" }); return; }
       const { pieces, sampleRate: rate } = result;

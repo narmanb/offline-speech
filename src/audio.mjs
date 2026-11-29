@@ -26,7 +26,7 @@ function resolveExpression(state, emotions, stress) {
     emotions:Object.fromEntries(active), stress, expression:active.length>0 || stress>0, limited};
 }
 
-export function parseSpeechScript(text) {
+export function parseSpeechScript(text, voiceIds = SCRIPT_VOICES) {
   if (!/[\[\]]/.test(text)) return null;
   if (text.length > MAX_TEXT_CHARS) throw Error("Script exceeds the 20,000 character limit.");
   const tokens = [], commands = [];
@@ -63,7 +63,7 @@ export function parseSpeechScript(text) {
       if (m) return { kind: "pause", value: Number(m[1]) * (m[2] === "s" ? 1000 : 1) };
       m = /^voice=([a-z_]+)$/.exec(cmd);
       if (m) {
-        if (!SCRIPT_VOICES.has(m[1])) fail(match.index, "unknown English voice ID " + m[1]);
+        if (!voiceIds.has(m[1])) fail(match.index, "unknown voice ID " + m[1] + " for the selected engine");
         return { kind: "voice", value: m[1] };
       }
       fail(match.index, "unsupported or invalid command " + cmd + " (not applied)");
@@ -157,10 +157,10 @@ export function describeSpeechScript(script) {
 }
 
 
-export function speechInputError(text) {
+export function speechInputError(text, voiceIds = SCRIPT_VOICES) {
   if (text.length > MAX_TEXT_CHARS) return "Please use at most 20,000 characters at a time.";
   if (!/[\p{L}\p{N}]/u.test(text)) return "Type something to speak.";
-  try { parseSpeechScript(text); } catch (error) { return error.message; }
+  try { parseSpeechScript(text, voiceIds); } catch (error) { return error.message; }
   return "";
 }
 
@@ -283,8 +283,8 @@ export function encodeWav(pieces, sampleRate, gapSeconds = 0.15) {
 
 // Kokoro returns one waveform per inference call, not per-word callbacks.
 // Count words only after the corresponding sentence/chunk has really completed.
-export function planSpeech(text) {
-  const script = parseSpeechScript(text);
+export function planSpeech(text, voiceIds = SCRIPT_VOICES) {
+  const script = parseSpeechScript(text, voiceIds);
   if (script) {
     const sentences = [], chunks = [];
     for (const span of script.spans) {
@@ -418,30 +418,100 @@ export function applyExpressionAudio(samples, sampleRate, brightness, gain) {
   return {audio:output,peakScale};
 }
 
-export async function generateSpeechPieces(tts, plan, voice, report, isCancelled = () => false) {
+// Platform-neutral inference contract. A native bridge or a browser backend
+// can supply the same async synthesize(request, callbacks) function.
+export function createSpeechEngine({id, label, voices, capabilities, synthesize}) {
+  if (typeof id !== "string" || !/^[a-z0-9-]+$/.test(id) ||
+      typeof label !== "string" || !label.trim() || !Array.isArray(voices) ||
+      !voices.length || voices.some(v=>typeof v !== "string" || !/^[a-z_]+$/.test(v)) ||
+      new Set(voices).size !== voices.length || typeof synthesize !== "function" ||
+      typeof capabilities?.speed !== "boolean" || typeof capabilities?.phonemes !== "boolean")
+    throw Error("Invalid speech engine descriptor");
+  const roster = Object.freeze([...voices]);
+  const features = Object.freeze({speed:capabilities.speed,phonemes:capabilities.phonemes});
+  return Object.freeze({id,label,voices:roster,capabilities:features,
+    async synthesize(request,callbacks) {
+      if (!roster.includes(request.voice)) throw Error(label+": unknown voice "+request.voice);
+      if (request.speed !== undefined && (!Number.isFinite(request.speed)||request.speed<.5||request.speed>2))
+        throw Error("Invalid speech speed");
+      if (!features.speed && request.speed !== undefined && request.speed !== 1)
+        throw Error(label+": this engine does not support speed control");
+      return synthesize(request,callbacks);
+    }});
+}
+export function createKokoroEngine(tts, voices = [...SCRIPT_VOICES]) {
+  if (!tts || typeof tts.generate !== "function") throw Error("Kokoro model not loaded");
+  return createSpeechEngine({id:"kokoro",label:"Kokoro",voices,
+    capabilities:{speed:true,phonemes:true},
+    async synthesize({text,voice,speed},{onPhonemes}) {
+      const output = await tts.generate(text,{voice,...(speed === undefined ? {} : {speed}),onPhonemes});
+      return {audio:output.audio,sampleRate:output.sampling_rate};
+    }});
+}
+// Catalog entries are metadata, not downloadable or installed model packs.
+// Keep model storage and platform-specific inference out of the script parser.
+export const SPEECH_ENGINE_CATALOG = Object.freeze([
+  Object.freeze({id:"kokoro",label:"Kokoro",included:true}),
+  Object.freeze({id:"chatterbox-nano",label:"Chatterbox Nano",included:false}),
+  Object.freeze({id:"chatterbox-turbo",label:"Chatterbox Turbo",included:false}),
+]);
+export function createEngineRegistry() {
+  const engines = new Map();
+  return Object.freeze({
+    register(engine) {
+      if (!engine || typeof engine.synthesize !== "function" || !engine.capabilities || !Array.isArray(engine.voices)) throw Error("Invalid speech engine");
+      if (engines.has(engine.id)) throw Error("Speech engine already registered: "+engine.id);
+      engines.set(engine.id,engine);
+    },
+    get(id) {
+      const engine = engines.get(id);
+      if (!engine) throw Error("Speech engine not loaded: "+id);
+      return engine;
+    },
+    unregister(id) {return engines.delete(id);},
+    list() {
+      const items = SPEECH_ENGINE_CATALOG.map(pack=>({...pack,loaded:engines.has(pack.id)}));
+      for (const engine of engines.values()) if (!items.some(p=>p.id===engine.id))
+        items.push({id:engine.id,label:engine.label,included:false,loaded:true});
+      return items;
+    }
+  });
+}
+export async function generateSpeechPieces(engine, plan, voice, report, isCancelled = () => false) {
+  // Retain compatibility with the old Kokoro-shaped test/library entry point.
+  if (typeof engine?.synthesize !== "function") engine = createKokoroEngine(engine);
+
   const { sentences, chunks, totalWords } = plan;
   if (!chunks.length) throw new Error("Type something to speak");
+  // Validate every span before generating anything; unsupported features must not silently disappear.
+  for (const chunk of chunks) {
+    if (!engine.voices.includes(chunk.voice ?? voice)) throw Error(engine.label+": unknown voice "+(chunk.voice ?? voice));
+    if (!engine.capabilities.speed && chunk.speed !== undefined && chunk.speed !== 1) throw Error(engine.label+": this engine does not support speed control");
+  }
   const pieces = [], sentenceWords = sentences.map(() => 0);
   let sampleRate, completedWords = 0, phonemized = 0, expressionChunks = 0, limitedChunks = 0;
-  const emit = (stage, extra = {}) => report({ stage, totalWords, completedWords, phonemized, totalChunks: chunks.length, totalSentences: sentences.length, ...extra });
+  const emit = (stage, extra = {}) => report({ stage, totalWords, completedWords, phonemized, phonemesAvailable:engine.capabilities.phonemes, engineId:engine.id, totalChunks: chunks.length, totalSentences: sentences.length, ...extra });
   emit("split", { sentences });
   try {
     for (let index = 0; index < chunks.length; index++) {
       if (isCancelled()) { emit("cancelled"); return null; }
       const chunk = chunks[index];
       const position = { current: index + 1, sentence: chunk.sentence };
-      emit("phonemes", position);
+      emit(engine.capabilities.phonemes ? "phonemes" : "generating", position);
       let notified = false;
-      const output = await tts.generate(chunk.text, { voice: chunk.voice ?? voice, ...(plan.script ? {speed: chunk.speed} : {}), onPhonemes(phonemes) {
-        if (notified || typeof phonemes !== "string") throw new Error("Invalid Kokoro phoneme-progress callback");
-        notified = true;
-        phonemized++;
-        emit("generating", { ...position, phonemes });
-      } });
-      if (!notified) throw new Error("Kokoro did not report phoneme progress; rebuild with a supported phoneme-progress adapter");
-      if (!output.audio?.length) throw new Error("The model returned empty audio");
-      if (sampleRate !== undefined && sampleRate !== output.sampling_rate) throw new Error("The model changed sample rate between chunks");
-      sampleRate = output.sampling_rate;
+      const output = await engine.synthesize({text:chunk.text,voice:chunk.voice ?? voice,...(plan.script ? {speed:chunk.speed} : {})},{
+        onPhonemes(phonemes) {
+          if (!engine.capabilities.phonemes || notified || typeof phonemes !== "string") throw Error("Invalid "+engine.label+" phoneme-progress callback");
+          notified = true;
+          phonemized++;
+          emit("generating",{...position,phonemes});
+        }
+      });
+      if (engine.capabilities.phonemes && !notified) throw Error(engine.label+" did not report phoneme progress; rebuild with a supported phoneme-progress adapter");
+      if (!(output?.audio instanceof Float32Array) || !output.audio.length) throw Error("The model returned empty or invalid audio");
+      if (!Number.isInteger(output.sampleRate) || output.sampleRate<8000 || output.sampleRate>192000) throw Error("The model returned an invalid sample rate");
+      if (sampleRate !== undefined && sampleRate !== output.sampleRate) throw Error("The model changed sample rate between chunks");
+      sampleRate = output.sampleRate;
       if (plan.script && chunk.silenceBeforeMs) pieces.push(new Float32Array(Math.round(sampleRate * chunk.silenceBeforeMs / 1000)));
       const shifted = chunk.pitch ? shiftSpeechPitch(output.audio, sampleRate, chunk.pitch) : output.audio;
       if (chunk.expression) {
@@ -460,7 +530,7 @@ export async function generateSpeechPieces(tts, plan, voice, report, isCancelled
     }
     if (isCancelled()) { emit("cancelled"); return null; }
     if (plan.script?.trailingPauseMs) pieces.push(new Float32Array(Math.round(sampleRate * plan.script.trailingPauseMs / 1000)));
-    if (plan.script) emit("script-applied", { scriptPlan: describeSpeechScript(plan.script), scriptSummary: "Rendered successfully: " + plan.script.commands.length + " validated command group(s); speed and voice passed to Kokoro, duration-preserving pitch shift (when requested), volume gain and requested silence applied to PCM. Settings that were overridden before speech use the last value. Kokoro may add its own natural pauses." + (expressionChunks ? " Experimental expression applied to "+expressionChunks+" chunk(s); this changes audio parameters, not model-native emotion. Peak protection reduced gain in "+limitedChunks+" chunk(s)." : "") });
+    if (plan.script) emit("script-applied", { scriptPlan: describeSpeechScript(plan.script), scriptSummary: "Rendered successfully: " + plan.script.commands.length + " validated command group(s); voice and supported speed settings passed to "+engine.label+", duration-preserving pitch shift (when requested), volume gain and requested silence applied to PCM. Settings that were overridden before speech use the last value. The speech engine may add its own natural pauses." + (expressionChunks ? " Experimental expression applied to "+expressionChunks+" chunk(s); this changes audio parameters, not model-native emotion. Peak protection reduced gain in "+limitedChunks+" chunk(s)." : "") });
     emit("encoding");
     return { pieces, sampleRate, ...(plan.script ? { gapSeconds: 0 } : {}) };
   } catch (error) { emit("error"); throw error; }
@@ -484,13 +554,13 @@ export function renderSpeechProgress(event) {
       return li;
     }));
     $("split-state").textContent = `Sentence breaks · ${totalSentences} sentence${totalSentences === 1 ? "" : "s"}, ${totalChunks} model chunk${totalChunks === 1 ? "" : "s"}`;
-    $("phoneme-text").textContent = "Waiting for phonemes…";
+    $("phoneme-text").textContent = event.phonemesAvailable === false ? "This engine does not expose phonemes." : "Waiting for phonemes…";
   }
   if (Number.isFinite(totalWords)) {
     $("speech-progress").max = Math.max(1, totalWords);
     $("speech-progress").value = completedWords;
     $("generation-state").textContent = `Speech generation · ${completedWords} / ${totalWords} words complete`;
-    $("phoneme-state").textContent = `Phoneme generation · ${phonemized} / ${totalChunks} chunk${totalChunks === 1 ? "" : "s"} prepared`;
+    $("phoneme-state").textContent = event.phonemesAvailable === false ? "Phoneme progress unavailable for this engine" : `Phoneme generation · ${phonemized} / ${totalChunks} chunk${totalChunks === 1 ? "" : "s"} prepared`;
   }
   const labels = { split: "Sentence breaks ready", phonemes: `Generating phonemes · sentence ${sentence + 1} of ${totalSentences}`, generating: `Generating speech · sentence ${sentence + 1} of ${totalSentences}`, completed: `Generated sentence chunk ${event.current} of ${totalChunks}`, encoding: "Preparing WAV file…", cancelled: "Preparation stopped", error: "Preparation failed", done: "WAV ready · speech generation complete" };
   const label = labels[stage] ?? "";

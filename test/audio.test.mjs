@@ -295,3 +295,39 @@ test("expression audio is bounded, finite, and honors mute without changing dura
   assert.ok(result.audio.every(n=>Number.isFinite(n)&&Math.abs(n)<=.980001));
   assert.ok(applyExpressionAudio(x,24000,.2,0).audio.every(n=>n===0));
 });
+
+
+test("engine registry distinguishes optional catalog entries from actual loaded engines", async () => {
+  const { createEngineRegistry, createSpeechEngine } = await import("../src/audio.mjs");
+  const registry=createEngineRegistry();
+  assert.equal(registry.list().length,3);
+  assert.ok(registry.list().every(p=>!p.loaded));
+  assert.throws(()=>registry.get("chatterbox-nano"),/not loaded/);
+  const engine=createSpeechEngine({id:"mock-native",label:"Mock native",voices:["sample"],
+    capabilities:{speed:false,phonemes:false},async synthesize(){return {audio:new Float32Array([.1]),sampleRate:16000};}});
+  registry.register(engine);
+  assert.equal(registry.get("mock-native"),engine);
+  assert.equal(registry.list().find(p=>p.id==="mock-native").loaded,true);
+  assert.throws(()=>registry.register(engine),/already registered/);
+  assert.equal(registry.unregister("mock-native"),true);
+  assert.throws(()=>registry.get("mock-native"),/not loaded/);
+});
+test("shared renderer accepts a non-Kokoro adapter, does not invent phonemes, and preflights all commands", async () => {
+  const {createSpeechEngine,planSpeech,generateSpeechPieces}=await import("../src/audio.mjs");
+  const calls=[],events=[];
+  const engine=createSpeechEngine({id:"mock-native",label:"Mock native",voices:["sample","other"],
+    capabilities:{speed:false,phonemes:false},async synthesize(req){calls.push(req);return {audio:new Float32Array([.5,-.5]),sampleRate:16000};}});
+  const roster=new Set(engine.voices);
+  const result=await generateSpeechPieces(engine,planSpeech("[volume=50%] Hello. [voice=other][pause=100ms] Bye.",roster),"sample",e=>events.push(e));
+  assert.deepEqual(calls.map(c=>[c.text,c.voice]),[["Hello.","sample"],["Bye.","other"]]);
+  assert.equal(result.sampleRate,16000);
+  assert.deepEqual([...result.pieces[0]],[.25,-.25]);
+  assert.equal(result.pieces[1].length,1600);
+  assert.ok(events.every(e=>e.phonemesAvailable===false&&e.engineId==="mock-native"));
+  assert.ok(!events.some(e=>e.stage==="phonemes"));
+  assert.equal(events.find(e=>e.stage==="split").phonemized,0);
+  const before=calls.length;
+  await assert.rejects(generateSpeechPieces(engine,planSpeech("Hello. [speed=150%] Bye.",roster),"sample",()=>{}),/does not support speed/);
+  assert.equal(calls.length,before);
+  assert.throws(()=>planSpeech("[voice=af_heart] Hi.",roster),/unknown voice/);
+});

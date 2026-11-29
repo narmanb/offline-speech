@@ -26,7 +26,8 @@
   setupTheme();
   setupSpeechForm();
 
-  let tts;
+  const engines = createEngineRegistry();
+  let engine;
   try {
     setStatus("Unpacking the embedded model…");
     const libraryUrls = Object.create(null);
@@ -70,7 +71,9 @@
 
     setStatus("Loading the model…");
     const { KokoroTTS } = await import("kokoro-js");
-    tts = await KokoroTTS.from_pretrained(MODEL_ID, { dtype: "q8", device: "wasm" });
+    const tts = await KokoroTTS.from_pretrained(MODEL_ID, { dtype: "q8", device: "wasm" });
+    engines.register(createKokoroEngine(tts, VOICES.map(v=>v.id)));
+    engine = engines.get("kokoro");
   } catch (err) {
     setStatus(`Error: ${err?.message ?? err}`);
     return;
@@ -85,9 +88,10 @@
   async function speak() {
     if (busy) return;
     const text = $("text").value;
-    const problem = speechInputError(text);
+    const voiceIds = new Set(engine.voices);
+    const problem = speechInputError(text, voiceIds);
     if (problem) return setStatus(problem);
-    const plan = planSpeech(text);
+    const plan = planSpeech(text, voiceIds);
     const voice = $("voice").value;
     const cachedUrl = speechCache.get(text, voice);
     if (cachedUrl) {
@@ -108,7 +112,7 @@
     setControlEnabled("cancel", true);
     const started = performance.now();
     try {
-      const result = await generateSpeechPieces(tts, plan, voice, event => setStatus(renderSpeechProgress(event)), () => cancelled);
+      const result = await generateSpeechPieces(engine, plan, voice, event => setStatus(renderSpeechProgress(event)), () => cancelled);
       if (!result) return setStatus("Cancelled.");
       const { pieces, sampleRate } = result;
       const wav = encodeWav(pieces, sampleRate, result.gapSeconds ?? GAP_SECONDS);
