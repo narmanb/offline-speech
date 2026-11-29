@@ -198,7 +198,7 @@ test("the standalone application works offline", { timeout: 600_000 }, async (t)
 
     await t.test("real Kokoro obeys script commands offline and rejects unsupported tags", async () => {
       await page.evaluate(() => { window.testCalls = []; });
-      await setInput(page, "[angry] Hello.");
+      await setInput(page, "[whisper] Hello.");
       await page.click("#speak");
       assert.match(await page.$eval("#status", el => el.textContent), /unsupported or invalid command/);
       assert.equal(await page.evaluate(() => window.testCalls.length), 0);
@@ -236,6 +236,20 @@ test("the standalone application works offline", { timeout: 600_000 }, async (t)
       assert.equal(shifted.dataBytes / 2, calls[1].samples);
       assert.notEqual(shifted.hash,normal.hash);
       assert.match(await page.$eval("#script-diagnostics", el => el.textContent), /duration-preserving pitch shift/);
+    });
+
+    await t.test("real Kokoro renders mixed expression and restores base parameters next sentence", async () => {
+      await page.evaluate(() => { window.testCalls = []; });
+      await setInput(page, "[angry=50%,excited=50%] What are you doing? I am calm now.");
+      await page.click("#speak");
+      assert.match(await waitForEnd(page), /^Done/);
+      const calls = await page.evaluate(() => window.testCalls);
+      assert.equal(calls.length,2);
+      assert.deepEqual(calls.map(c=>c.text),["What are you doing?","I am calm now."]);
+      assert.ok(Math.abs(calls[0].speed-1.17)<1e-9);
+      assert.equal(calls[1].speed,1);
+      assertWav(await inspectWav(page));
+      assert.match(await page.$eval("#script-diagnostics", el => el.textContent), /Experimental expression applied to 1 chunk/);
     });
 
     // Use controlled inference responses for deterministic failure and race tests.

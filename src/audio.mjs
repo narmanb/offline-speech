@@ -1,9 +1,31 @@
 // Shared speech preparation, progress, and WAV helpers, also inlined by the build.
 export const MAX_TEXT_CHARS = 20_000;
 
-// Voice Lab script v0.2: strict controls at word boundaries.
+// Voice Lab script v0.3: strict controls and experimental expression at word boundaries.
 const SCRIPT_VOICES = new Set(("af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis").split(" "));
 const SCRIPT_DEFAULTS = Object.freeze({ speed: 1, volume: 1, voice: null, pitch: 0 });
+const EXPRESSION_PRESETS = Object.freeze({
+  // [pitch semitones, speed offset, gain offset, brightness]
+  angry: [1, .10, .14, .12], excited: [3, .24, .10, .08],
+  happy: [2, .12, .04, .06], sad: [-2, -.18, -.22, -.16],
+  nervous: [2, .18, -.10, .12], bored: [-2, -.15, -.10, -.08],
+  sinister: [-3, -.15, -.08, -.12], scared: [3, .18, -.08, .14],
+});
+function resolveExpression(state, emotions, stress) {
+  const active = Object.entries(emotions).filter(([,n]) => n > 0).sort(([a],[b]) => a.localeCompare(b));
+  const clamp = (n,min,max) => Math.max(min,Math.min(max,n));
+  let pitch = state.pitch + .75 * stress/5, speed = state.speed - .12 * stress/5;
+  let gain = 1 + .16 * stress/5, brightness = .05 * stress/5;
+  for (const [name, strength] of active) {
+    const [p,s,g,b] = EXPRESSION_PRESETS[name];
+    pitch += p*strength; speed += s*strength; gain += g*strength; brightness += b*strength;
+  }
+  const limited = pitch < -12 || pitch > 12 || speed < .5 || speed > 2 || gain < 0 || gain > 1.4 || Math.abs(brightness) > .35;
+  return {...state, pitch:clamp(pitch,-12,12), speed:clamp(speed,.5,2),
+    volume:state.volume*clamp(gain,0,1.4), brightness:clamp(brightness,-.35,.35),
+    emotions:Object.fromEntries(active), stress, expression:active.length>0 || stress>0, limited};
+}
+
 export function parseSpeechScript(text) {
   if (!/[\[\]]/.test(text)) return null;
   if (text.length > MAX_TEXT_CHARS) throw Error("Script exceeds the 20,000 character limit.");
@@ -21,7 +43,19 @@ export function parseSpeechScript(text) {
     if (list.some(s => !s)) fail(match.index, "empty command");
     const ops = list.map(cmd => {
       if (cmd === "reset") return { kind: "reset" };
-      let m = /^(speed|volume)(=|\+|-)(\d+(?:\.\d+)?)%$/.exec(cmd);
+      if (cmd === "neutral") return { kind: "neutral" };
+      if (cmd === "emphasis") return { kind: "stress", operator: "=", value: 3 };
+      let m = /^([a-z]+)(?:=(\d+(?:\.\d+)?)%)?$/.exec(cmd);
+      if (m && Object.hasOwn(EXPRESSION_PRESETS,m[1])) {
+        const value = m[2] === undefined ? 1 : Number(m[2])/100;
+        if (value < 0 || value > 1) fail(match.index,"emotion intensity must be 0–100%");
+        return {kind:"emotion",name:m[1],value};
+      }
+      m = /^stress(=|\+|-)(\d+(?:\.\d+)?)$/.exec(cmd);
+      if (m) return {kind:"stress",operator:m[1],value:Number(m[2])};
+      m = /^emphasis=(\d+(?:\.\d+)?)%$/.exec(cmd);
+      if (m) return {kind:"stress",operator:"=",value:Number(m[1])/20};
+      m = /^(speed|volume)(=|\+|-)(\d+(?:\.\d+)?)%$/.exec(cmd);
       if (m) return { kind: m[1], operator: m[2], value: Number(m[3]) / 100 };
       m = /^pitch(?:(=)([+-]?\d+(?:\.\d+)?)|([+-])(\d+(?:\.\d+)?))$/.exec(cmd);
       if (m) return { kind: "pitch", operator: m[1] ?? m[3], value: Number(m[2] ?? m[4]) };
@@ -44,16 +78,38 @@ export function parseSpeechScript(text) {
   if (!/[\p{L}\p{N}]/u.test(clean)) fail(0, "type some words to speak");
   const spans = [];
   let state = {...SCRIPT_DEFAULTS}, pending = "", pauseMs = 0, totalPause = 0, pendingState = false;
+  let emotions = {}, stress = 0, textOffset = 0, boundaryIndex = 0;
+  // Sentence boundaries come from the complete unmarked text, not from each
+  // separately rendered span. Trailing spaces belong to the following scope.
+  const boundaries = [...new Intl.Segmenter("en",{granularity:"sentence"}).segment(clean)]
+    .map(({segment,index})=>index+segment.trimEnd().length);
+  const expressive = () => stress > 0 || Object.values(emotions).some(n=>n>0);
   const flush = () => {
     if (!/[\p{L}\p{N}]/u.test(pending)) {
       if (pending.trim()) throw Error("Script: isolated punctuation at a command boundary; put it beside a spoken word.");
       pending = ""; return;
     }
-    spans.push({text: pending, ...state, pauseBeforeMs: pauseMs});
+    spans.push({text: pending, ...resolveExpression(state,emotions,stress), pauseBeforeMs: pauseMs});
     pending = ""; pauseMs = 0; pendingState = false;
   };
   for (const token of tokens) {
-    if (token.text !== undefined) { pending += token.text; continue; }
+    if (token.text !== undefined) {
+      const end = textOffset + token.text.length;
+      let start = textOffset;
+      while (boundaryIndex < boundaries.length && boundaries[boundaryIndex] <= end) {
+        const at = boundaries[boundaryIndex++];
+        if (at < start) continue;
+        pending += token.text.slice(start-textOffset,at-textOffset);
+        start = at;
+        if (expressive()) {
+          flush();
+          emotions = {}; stress = 0;
+        }
+      }
+      pending += token.text.slice(start-textOffset);
+      textOffset = end;
+      continue;
+    }
     const left = clean.slice(0, token.position), right = clean.slice(token.position);
     if (/[\p{L}\p{N}\p{M}'’_-]$/u.test(left) && /^[\p{L}\p{N}\p{M}'’_-]/u.test(right)) {
       fail(token.at, "mid-word commands are not supported yet; pronunciation would be damaged");
@@ -65,7 +121,14 @@ export function parseSpeechScript(text) {
         totalPause += op.value;
         if (totalPause > 120000) fail(token.at, "total inserted silence must not exceed 120 seconds");
         pauseMs += op.value;
-      } else if (op.kind === "reset") { state = {...SCRIPT_DEFAULTS}; pendingState = true; }
+      } else if (op.kind === "reset") { state = {...SCRIPT_DEFAULTS}; emotions = {}; stress = 0; pendingState = true; }
+      else if (op.kind === "neutral") { emotions = {}; stress = 0; pendingState = true; }
+      else if (op.kind === "emotion") { emotions = {...emotions,[op.name]:op.value}; pendingState = true; }
+      else if (op.kind === "stress") {
+        const value = op.operator === "=" ? op.value : stress + (op.operator === "+" ? op.value : -op.value);
+        if (!Number.isFinite(value) || value < 0 || value > 5) fail(token.at,"stress must stay within 0–5 (emphasis 0–100%)");
+        stress=value; pendingState=true;
+      }
       else if (op.kind === "voice") { state.voice = op.value; pendingState = true; }
       else if (op.kind === "pitch") {
         const value = op.operator === "=" ? op.value : state.pitch + (op.operator === "+" ? op.value : -op.value);
@@ -79,7 +142,7 @@ export function parseSpeechScript(text) {
         pendingState = true;
       }
     }
-    commands.push({tag: token.tag, at: token.at, ...state, pauseMs});
+    commands.push({tag: token.tag, at: token.at, ...resolveExpression(state,emotions,stress), pauseMs});
   }
   flush();
   if (pendingState) fail(text.length - 1, "a final setting change has no speech to affect");
@@ -88,9 +151,9 @@ export function parseSpeechScript(text) {
 export function describeSpeechScript(script) {
   if (!script) return "Plain text • no scripting commands.";
   const lines = script.spans.map((span, i) => (i + 1) + ". " + (span.pauseBeforeMs ? "Insert " + span.pauseBeforeMs + " ms silence, then " : "") +
-    (span.voice ?? "selected voice") + " · speed " + Math.round(span.speed * 100) + "% · volume " + Math.round(span.volume * 100) + "% · pitch " + (span.pitch > 0 ? "+" : "") + span.pitch.toFixed(2).replace(/\.?0+$/, "") + " st — " + span.text.trim().slice(0, 100));
+    (span.voice ?? "selected voice") + " · speed " + Math.round(span.speed * 100) + "% · volume " + Math.round(span.volume * 100) + "% · pitch " + (span.pitch > 0 ? "+" : "") + span.pitch.toFixed(2).replace(/\.?0+$/, "") + " st" + (span.expression ? " · expression (approximation): " + [...Object.entries(span.emotions).map(([name,n])=>name+" "+Math.round(n*100)+"%"),...(span.stress ? ["emphasis "+Math.round(span.stress*20)+"%"] : [])].join(", ") + " · tone " + Math.round(span.brightness*100) + "%" + (span.limited ? " · limits applied" : "") : "") + " — " + span.text.trim().slice(0, 100));
   if (script.trailingPauseMs) lines.push("End: insert " + script.trailingPauseMs + " ms silence.");
-  return script.commands.length + " command group(s) validated. Settings persist; last setting wins. Preview only, not proof of rendering.\n" + lines.join("\n");
+  return script.commands.length + " command group(s) validated. Base settings persist; emotions and emphasis end at the sentence boundary. Last setting wins for the same parameter. Preview only, not proof of rendering.\n" + lines.join("\n");
 }
 
 
@@ -108,9 +171,9 @@ export function setupSpeechForm() {
   if (label) label.textContent = `Text to speak (up to ${MAX_TEXT_CHARS.toLocaleString("en-US")} characters)`;
   const details = document.createElement("details");
   const summary = document.createElement("summary");
-  summary.textContent = "Voice Lab · speech scripting v0.2";
+  summary.textContent = "Voice Lab · speech scripting v0.3";
   const help = document.createElement("p");
-  help.textContent = "Try: Hello. [speed=75%,volume=60%] Slow and quiet. [pause=500ms][voice=am_fenrir] Another voice. [reset] Back to normal. Speed 50–200%; volume 0–100%; relative +/− percentage points; pause 0–10s; voice IDs such as af_heart. Pitch: [pitch+3], [pitch-2], [pitch=0] in semitones, range ±12; pitch processing preserves duration but is experimental. Emotions and mid-word edits are not supported yet.";
+  help.textContent = "Try: Hello. [speed=75%,volume=60%] Slow and quiet. [pause=500ms][voice=am_fenrir] Another voice. [reset] Back to normal. Speed 50–200%; volume 0–100%; relative +/− percentage points; pause 0–10s; voice IDs such as af_heart. Pitch: [pitch+3], [pitch-2], [pitch=0] in semitones, range ±12; pitch processing preserves duration but is experimental. Experimental expression: [angry,excited=50%], [happy], [sad], [nervous], [bored], [sinister], [scared], [stress+2], [emphasis=60%], [neutral]. Emotions and emphasis expire at the end of a sentence; [neutral] clears them sooner. These are parameter-based approximations, not model-native acting or lexical stress. Mid-word edits are not supported yet.";
   const preview = document.createElement("pre");
   preview.id = "script-diagnostics";
   preview.style.whiteSpace = "pre-wrap";
@@ -228,7 +291,7 @@ export function planSpeech(text) {
       const part = planPlainSpeech(span.text);
       const base = sentences.length;
       sentences.push(...part.sentences);
-      for (const [i, chunk] of part.chunks.entries()) chunks.push({...chunk, sentence: chunk.sentence + base, speed: span.speed, volume: span.volume, voice: span.voice, pitch: span.pitch, silenceBeforeMs: i === 0 ? span.pauseBeforeMs : 150});
+      for (const [i, chunk] of part.chunks.entries()) chunks.push({...chunk, sentence: chunk.sentence + base, speed: span.speed, volume: span.volume, voice: span.voice, pitch: span.pitch, expression: span.expression, brightness: span.brightness, silenceBeforeMs: i === 0 ? span.pauseBeforeMs : 150});
     }
     return { sentences, chunks, totalWords: chunks.reduce((n,c) => n + c.words, 0), script };
   }
@@ -337,11 +400,29 @@ export function shiftSpeechPitch(samples, sampleRate, semitones) {
   return output;
 }
 
+// Modest spectral tilt and peak protection for expression presets only.
+export function applyExpressionAudio(samples, sampleRate, brightness, gain) {
+  if (!Number.isFinite(brightness) || Math.abs(brightness) > .35 || !Number.isFinite(gain) || gain < 0 || gain > 1.4) throw Error("Invalid expression audio parameters");
+  const output = new Float32Array(samples.length);
+  const alpha = 1 - Math.exp(-2*Math.PI*1000/sampleRate);
+  let low = 0, peak = 0;
+  for (let i=0;i<samples.length;i++) {
+    low += alpha*(samples[i]-low);
+    const value = (samples[i] + brightness*(samples[i]-low))*gain;
+    if (!Number.isFinite(value)) throw Error("Invalid expression audio sample");
+    output[i] = value;
+    peak = Math.max(peak,Math.abs(value));
+  }
+  const peakScale = peak > .98 ? .98/peak : 1;
+  if (peakScale < 1) for(let i=0;i<output.length;i++) output[i] *= peakScale;
+  return {audio:output,peakScale};
+}
+
 export async function generateSpeechPieces(tts, plan, voice, report, isCancelled = () => false) {
   const { sentences, chunks, totalWords } = plan;
   if (!chunks.length) throw new Error("Type something to speak");
   const pieces = [], sentenceWords = sentences.map(() => 0);
-  let sampleRate, completedWords = 0, phonemized = 0;
+  let sampleRate, completedWords = 0, phonemized = 0, expressionChunks = 0, limitedChunks = 0;
   const emit = (stage, extra = {}) => report({ stage, totalWords, completedWords, phonemized, totalChunks: chunks.length, totalSentences: sentences.length, ...extra });
   emit("split", { sentences });
   try {
@@ -363,8 +444,15 @@ export async function generateSpeechPieces(tts, plan, voice, report, isCancelled
       sampleRate = output.sampling_rate;
       if (plan.script && chunk.silenceBeforeMs) pieces.push(new Float32Array(Math.round(sampleRate * chunk.silenceBeforeMs / 1000)));
       const shifted = chunk.pitch ? shiftSpeechPitch(output.audio, sampleRate, chunk.pitch) : output.audio;
-      const rendered = plan.script && chunk.volume !== 1 ? Float32Array.from(shifted, sample => sample * chunk.volume) : shifted;
-      pieces.push(rendered);
+      if (chunk.expression) {
+        const shaped = applyExpressionAudio(shifted,sampleRate,chunk.brightness,chunk.volume);
+        expressionChunks++;
+        if (shaped.peakScale < 1) limitedChunks++;
+        pieces.push(shaped.audio);
+      } else {
+        const rendered = plan.script && chunk.volume !== 1 ? Float32Array.from(shifted, sample => sample * chunk.volume) : shifted;
+        pieces.push(rendered);
+      }
       completedWords += chunk.words;
       sentenceWords[chunk.sentence] += chunk.words;
       emit("completed", { ...position, sentenceWords: sentenceWords[chunk.sentence] });
@@ -372,7 +460,7 @@ export async function generateSpeechPieces(tts, plan, voice, report, isCancelled
     }
     if (isCancelled()) { emit("cancelled"); return null; }
     if (plan.script?.trailingPauseMs) pieces.push(new Float32Array(Math.round(sampleRate * plan.script.trailingPauseMs / 1000)));
-    if (plan.script) emit("script-applied", { scriptPlan: describeSpeechScript(plan.script), scriptSummary: "Rendered successfully: " + plan.script.commands.length + " validated command group(s); speed and voice passed to Kokoro, duration-preserving pitch shift (when requested), volume gain and requested silence applied to PCM. Settings that were overridden before speech use the last value. Kokoro may add its own natural pauses." });
+    if (plan.script) emit("script-applied", { scriptPlan: describeSpeechScript(plan.script), scriptSummary: "Rendered successfully: " + plan.script.commands.length + " validated command group(s); speed and voice passed to Kokoro, duration-preserving pitch shift (when requested), volume gain and requested silence applied to PCM. Settings that were overridden before speech use the last value. Kokoro may add its own natural pauses." + (expressionChunks ? " Experimental expression applied to "+expressionChunks+" chunk(s); this changes audio parameters, not model-native emotion. Peak protection reduced gain in "+limitedChunks+" chunk(s)." : "") });
     emit("encoding");
     return { pieces, sampleRate, ...(plan.script ? { gapSeconds: 0 } : {}) };
   } catch (error) { emit("error"); throw error; }

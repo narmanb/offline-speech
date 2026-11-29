@@ -205,7 +205,7 @@ test("script compiler validates persistent controls, command stacks, reset and p
   assert.deepEqual(script.spans.map(s => [s.speed,s.volume,s.voice,s.pauseBeforeMs]), [[1,1,null,200],[0.75,0.6,null,0],[1,0.6,"am_fenrir",500],[1,1,null,0]]);
   assert.equal(script.trailingPauseMs,1000);
   assert.equal(planSpeech("[speed=75%] One two. [reset] Three.").totalWords,3);
-  for (const bad of ["bana[volume=50%]na", "[pitch+13] Hello", "[angry] Hi", "[voice=notreal] Hi", "[speed=20%] Hi", "[volume+50%] Hi", "[pause=15s] Hi", "hello [reset]", "[pause=1s]", "hello [oops", "hello ]"]) {
+  for (const bad of ["bana[volume=50%]na", "[pitch+13] Hello", "[whisper] Hi", "[voice=notreal] Hi", "[speed=20%] Hi", "[volume+50%] Hi", "[pause=15s] Hi", "hello [reset]", "[pause=1s]", "hello [oops", "hello ]"]) {
     assert.ok(speechInputError(bad), bad);
     assert.throws(() => parseSpeechScript(bad), /Script/);
   }
@@ -262,4 +262,36 @@ test("script pitch processing changes actual PCM, not the native Kokoro speed", 
   const output=await generateSpeechPieces(model,planSpeech("[pitch+4] Hello."),"af_heart",()=>{});
   assert.equal(output.pieces[0].length,input.length);
   assert.notDeepEqual(output.pieces[0],input);
+});
+
+test("expression presets combine deterministically and reset at sentence boundaries", async () => {
+  const { parseSpeechScript,planSpeech } = await import("../src/audio.mjs");
+  const p=parseSpeechScript("[pitch+1][angry=50%,excited=50%] Hello there. Next sentence.");
+  assert.equal(p.spans.length,2);
+  assert.equal(p.spans[0].pitch,3);
+  assert.ok(Math.abs(p.spans[0].speed-1.17)<1e-9);
+  assert.ok(Math.abs(p.spans[0].volume-1.12)<1e-9);
+  assert.equal(p.spans[0].expression,true);
+  assert.equal(p.spans[1].expression,false);
+  assert.equal(p.spans[1].pitch,1);
+  const reverse=parseSpeechScript("[pitch+1][excited=50%,angry=50%] Hello there. Next sentence.");
+  assert.deepEqual(reverse.spans,p.spans);
+  const scope=parseSpeechScript("[sad] Hello [volume=50%] there. Next.");
+  assert.deepEqual(scope.spans.map(s=>s.expression),[true,true,false]);
+  assert.equal(scope.spans[2].volume,.5);
+  const emph=parseSpeechScript("[stress+2] Very [stress+1] important. Normal.");
+  assert.deepEqual(emph.spans.map(s=>s.stress),[2,3,0]);
+  const clear=parseSpeechScript("[angry] Hello [neutral] there.");
+  assert.deepEqual(clear.spans.map(s=>s.expression),[true,false]);
+  assert.equal(planSpeech("[angry] Hello. Next sentence.").chunks.length,2);
+  for (const bad of ["[angry=110%] Hi","[stress+6] Hi","[emphasis=110%] Hi","bana[happy]na"]) assert.throws(()=>parseSpeechScript(bad),/Script/);
+});
+test("expression audio is bounded, finite, and honors mute without changing duration", async () => {
+  const { applyExpressionAudio }=await import("../src/audio.mjs");
+  const x=Float32Array.from({length:2400},(_,i)=>.95*Math.sin(i*.3));
+  const result=applyExpressionAudio(x,24000,.25,1.4);
+  assert.equal(result.audio.length,x.length);
+  assert.ok(result.peakScale<1);
+  assert.ok(result.audio.every(n=>Number.isFinite(n)&&Math.abs(n)<=.980001));
+  assert.ok(applyExpressionAudio(x,24000,.2,0).audio.every(n=>n===0));
 });
