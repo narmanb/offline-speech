@@ -331,3 +331,23 @@ test("shared renderer accepts a non-Kokoro adapter, does not invent phonemes, an
   assert.equal(calls.length,before);
   assert.throws(()=>planSpeech("[voice=af_heart] Hi.",roster),/unknown voice/);
 });
+
+
+test("volume fades use the previous volume, span multiple chunks, and persist the target", async()=>{
+  const {parseSpeechScript,planSpeech,generateSpeechPieces,applyVolumeRamp}=await import("../src/audio.mjs");
+  const p=parseSpeechScript("[volume=80%] First. [fade=20%/500ms] Second. [pitch+1] Third.");
+  assert.deepEqual(p.spans.map(s=>s.volume),[.8,.2,.2]);
+  assert.deepEqual(p.spans[1].volumeRamp,{from:.8,to:.2,durationMs:500,id:1});
+  for(const bad of ["[fade=101%/1s] Hi","[fade=50%/11s] Hi","[fade=50%/0ms] Hi","[fade=50%/1s][volume=20%] Hi","Hi [fade=0%/1s]"])assert.throws(()=>parseSpeechScript(bad),/Script/);
+  const ramp={from:1,to:0,durationMs:100};
+  const out=applyVolumeRamp(new Float32Array(1601).fill(1),16000,ramp);
+  assert.equal(out[0],1);assert.equal(out[800],.5);assert.equal(out[1600],0);
+  const plan=planSpeech("[fade=0%/100ms] Hello there. Goodbye.");
+  const engine={async generate(text,options){options.onPhonemes("test");return {audio:new Float32Array(1000).fill(.5),sampling_rate:16000};}};
+  const events=[];
+  const result=await generateSpeechPieces(engine,plan,"af_heart",e=>events.push(e));
+  assert.equal(result.pieces[0][0],.5);
+  assert.equal(result.pieces[2][0],.1875);
+  assert.equal(result.pieces[2][600],0);
+  assert.match(events.find(e=>e.stage==="script-applied").scriptSummary,/Volume fades applied: 1. Short spans ending before the target: 0/);
+});

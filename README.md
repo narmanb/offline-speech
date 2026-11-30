@@ -229,3 +229,7 @@ The shared renderer now consumes a platform-neutral speech engine contract (`cre
 ### Voice previews and standalone test downloads
 
 Test voice plays the same short, unmodified sample in the selected voice without changing your editor text. It uses the existing playback and WAV cache; the sample becomes the current playable/saveable WAV, while previous clips remain in the recent cache subject to its limits. The Voice Lab workflow produces a separate HTML-only artifact for convenient testing as well as the full distribution with corresponding source and notices for redistribution.
+
+### Scripting v0.4 — volume fades and command insertion
+
+`[fade=20%/500ms]` linearly changes the base volume from its previous value to 20% across 500ms of rendered speech in the next span (1ms–10s). The target persists. Inserted silence between chunks does not advance the fade; if the span ends early, diagnostics report this and the next span uses the target. Expression gain is included, with peak protection when applicable. Pitch and speed ramps remain unimplemented. The command editor generates tags with a selection and sliders, inserting them at the caret or before selected text without overwriting the draft.

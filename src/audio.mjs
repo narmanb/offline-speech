@@ -3,7 +3,7 @@ export const MAX_TEXT_CHARS = 20_000;
 // The same unmodified phrase is used for every voice, for fair comparison.
 export const VOICE_PREVIEW_TEXT = "Hello! This is a sample of my voice. How are you doing today?";
 
-// Voice Lab script v0.3: strict controls and experimental expression at word boundaries.
+// Voice Lab script v0.4: strict controls, volume fades and experimental expression.
 const SCRIPT_VOICES = new Set(("af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis").split(" "));
 const SCRIPT_DEFAULTS = Object.freeze({ speed: 1, volume: 1, voice: null, pitch: 0 });
 const EXPRESSION_PRESETS = Object.freeze({
@@ -61,6 +61,13 @@ export function parseSpeechScript(text, voiceIds = SCRIPT_VOICES) {
       if (m) return { kind: m[1], operator: m[2], value: Number(m[3]) / 100 };
       m = /^pitch(?:(=)([+-]?\d+(?:\.\d+)?)|([+-])(\d+(?:\.\d+)?))$/.exec(cmd);
       if (m) return { kind: "pitch", operator: m[1] ?? m[3], value: Number(m[2] ?? m[4]) };
+      m = /^fade=(\d+(?:\.\d+)?)%\/(\d+(?:\.\d+)?)(ms|s)$/.exec(cmd);
+      if (m) {
+        const target=Number(m[1])/100, durationMs=Number(m[2])*(m[3]==="s"?1000:1);
+        if (!Number.isFinite(target)||target<0||target>1||!Number.isFinite(durationMs)||durationMs<1||durationMs>10000)
+          fail(match.index,"fade requires volume 0–100% and duration 1ms–10s");
+        return {kind:"fade",target,durationMs};
+      }
       m = /^pause=(\d+(?:\.\d+)?)(ms|s)$/.exec(cmd);
       if (m) return { kind: "pause", value: Number(m[1]) * (m[2] === "s" ? 1000 : 1) };
       m = /^voice=([a-z_]+)$/.exec(cmd);
@@ -80,7 +87,7 @@ export function parseSpeechScript(text, voiceIds = SCRIPT_VOICES) {
   if (!/[\p{L}\p{N}]/u.test(clean)) fail(0, "type some words to speak");
   const spans = [];
   let state = {...SCRIPT_DEFAULTS}, pending = "", pauseMs = 0, totalPause = 0, pendingState = false;
-  let emotions = {}, stress = 0, textOffset = 0, boundaryIndex = 0;
+  let emotions = {}, stress = 0, textOffset = 0, boundaryIndex = 0, volumeRamp = null;
   // Sentence boundaries come from the complete unmarked text, not from each
   // separately rendered span. Trailing spaces belong to the following scope.
   const boundaries = [...new Intl.Segmenter("en",{granularity:"sentence"}).segment(clean)]
@@ -91,8 +98,10 @@ export function parseSpeechScript(text, voiceIds = SCRIPT_VOICES) {
       if (pending.trim()) throw Error("Script: isolated punctuation at a command boundary; put it beside a spoken word.");
       pending = ""; return;
     }
-    spans.push({text: pending, ...resolveExpression(state,emotions,stress), pauseBeforeMs: pauseMs});
-    pending = ""; pauseMs = 0; pendingState = false;
+    const settings=resolveExpression(state,emotions,stress);
+    const ramp=volumeRamp ? {...volumeRamp,from:resolveExpression({...state,volume:volumeRamp.from},emotions,stress).volume,to:settings.volume,id:spans.length} : null;
+    spans.push({text: pending, ...settings, pauseBeforeMs: pauseMs,...(ramp?{volumeRamp:ramp}:{})});
+    pending = ""; pauseMs = 0; pendingState = false; volumeRamp=null;
   };
   for (const token of tokens) {
     if (token.text !== undefined) {
@@ -118,7 +127,11 @@ export function parseSpeechScript(text, voiceIds = SCRIPT_VOICES) {
     }
     flush();
     for (const op of token.ops) {
-      if (op.kind === "pause") {
+      if (volumeRamp && ["fade","volume","reset"].includes(op.kind)) fail(token.at,"a pending fade needs speech before another volume change or reset");
+      if (op.kind === "fade") {
+        volumeRamp={from:state.volume,durationMs:op.durationMs};
+        state.volume=op.target; pendingState=true;
+      } else if (op.kind === "pause") {
         if (!(op.value >= 0 && op.value <= 10000)) fail(token.at, "pause must be 0–10 seconds");
         totalPause += op.value;
         if (totalPause > 120000) fail(token.at, "total inserted silence must not exceed 120 seconds");
@@ -153,7 +166,7 @@ export function parseSpeechScript(text, voiceIds = SCRIPT_VOICES) {
 export function describeSpeechScript(script) {
   if (!script) return "Plain text • no scripting commands.";
   const lines = script.spans.map((span, i) => (i + 1) + ". " + (span.pauseBeforeMs ? "Insert " + span.pauseBeforeMs + " ms silence, then " : "") +
-    (span.voice ?? "selected voice") + " · speed " + Math.round(span.speed * 100) + "% · volume " + Math.round(span.volume * 100) + "% · pitch " + (span.pitch > 0 ? "+" : "") + span.pitch.toFixed(2).replace(/\.?0+$/, "") + " st" + (span.expression ? " · expression (approximation): " + [...Object.entries(span.emotions).map(([name,n])=>name+" "+Math.round(n*100)+"%"),...(span.stress ? ["emphasis "+Math.round(span.stress*20)+"%"] : [])].join(", ") + " · tone " + Math.round(span.brightness*100) + "%" + (span.limited ? " · limits applied" : "") : "") + " — " + span.text.trim().slice(0, 100));
+    (span.voice ?? "selected voice") + " · speed " + Math.round(span.speed * 100) + "% · volume " + Math.round(span.volume * 100) + "% · pitch " + (span.pitch > 0 ? "+" : "") + span.pitch.toFixed(2).replace(/\.?0+$/, "") + " st" + (span.volumeRamp ? " · fade "+Math.round(span.volumeRamp.from*100)+"% → "+Math.round(span.volumeRamp.to*100)+"% over "+span.volumeRamp.durationMs+" ms" : "") + (span.expression ? " · expression (approximation): " + [...Object.entries(span.emotions).map(([name,n])=>name+" "+Math.round(n*100)+"%"),...(span.stress ? ["emphasis "+Math.round(span.stress*20)+"%"] : [])].join(", ") + " · tone " + Math.round(span.brightness*100) + "%" + (span.limited ? " · limits applied" : "") : "") + " — " + span.text.trim().slice(0, 100));
   if (script.trailingPauseMs) lines.push("End: insert " + script.trailingPauseMs + " ms silence.");
   return script.commands.length + " command group(s) validated. Base settings persist; emotions and emphasis end at the sentence boundary. Last setting wins for the same parameter. Preview only, not proof of rendering.\n" + lines.join("\n");
 }
@@ -173,9 +186,9 @@ export function setupSpeechForm() {
   if (label) label.textContent = `Text to speak (up to ${MAX_TEXT_CHARS.toLocaleString("en-US")} characters)`;
   const details = document.createElement("details");
   const summary = document.createElement("summary");
-  summary.textContent = "Voice Lab · speech scripting v0.3";
+  summary.textContent = "Voice Lab · speech scripting v0.4";
   const help = document.createElement("p");
-  help.textContent = "Try: Hello. [speed=75%,volume=60%] Slow and quiet. [pause=500ms][voice=am_fenrir] Another voice. [reset] Back to normal. Speed 50–200%; volume 0–100%; relative +/− percentage points; pause 0–10s; voice IDs such as af_heart. Pitch: [pitch+3], [pitch-2], [pitch=0] in semitones, range ±12; pitch processing preserves duration but is experimental. Experimental expression: [angry,excited=50%], [happy], [sad], [nervous], [bored], [sinister], [scared], [stress+2], [emphasis=60%], [neutral]. Emotions and emphasis expire at the end of a sentence; [neutral] clears them sooner. These are parameter-based approximations, not model-native acting or lexical stress. Mid-word edits are not supported yet.";
+  help.textContent = "Try: Hello. [speed=75%,volume=60%] Slow and quiet. [pause=500ms][voice=am_fenrir] Another voice. [reset] Back to normal. Speed 50–200%; volume 0–100%; relative +/− percentage points; pause 0–10s; voice IDs such as af_heart. Pitch: [pitch+3], [pitch-2], [pitch=0] in semitones, range ±12; pitch processing preserves duration but is experimental. Experimental expression: [angry,excited=50%], [happy], [sad], [nervous], [bored], [sinister], [scared], [stress+2], [emphasis=60%], [neutral]. Emotions and emphasis expire at the end of a sentence; [neutral] clears them sooner. These are parameter-based approximations, not model-native acting or lexical stress. Volume transition: [fade=20%/500ms] changes from the previous volume to 20% over 500 ms of the next spoken span. If the span ends early the next span starts at the target. Pitch/speed ramps and mid-word edits are not supported yet.";
   const preview = document.createElement("pre");
   preview.id = "script-diagnostics";
   preview.style.whiteSpace = "pre-wrap";
@@ -187,7 +200,7 @@ export function setupSpeechForm() {
     text.value = "Hello. [speed=75%,volume=60%] Slow and quiet. [pause=500ms][voice=am_fenrir] Another voice. [reset] Back to normal.";
     text.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  details.append(summary, help, example, preview);
+  details.append(summary, help, example, createCommandEditor(text), preview);
   text.closest(".field").after(details);
   const validate = () => {
     try { const script = parseSpeechScript(text.value); preview.textContent = describeSpeechScript(script); if (script) details.open = true; }
@@ -195,6 +208,62 @@ export function setupSpeechForm() {
   };
   text.addEventListener("input", validate);
   validate();
+}
+
+// A small, keyboard accessible command builder. Insert at the caret or just
+// before a selected passage; never replace selected text or the user's draft.
+export function createCommandEditor(text) {
+  const root=document.createElement("fieldset");
+  const legend=document.createElement("legend"); legend.textContent="Insert speech command";
+  const labeled=(name,control)=>{const label=document.createElement("label"); label.append(document.createTextNode(name+" "),control); return label;};
+  const choice=document.createElement("select"); choice.id="command-type";
+  const specs={
+    pitch:{label:"Pitch (semitones)",min:-12,max:12,step:.5,value:0,suffix:" st",make:n=>"[pitch="+n+"]"},
+    speed:{label:"Speed (%)",min:50,max:200,step:5,value:100,suffix:"%",make:n=>"[speed="+n+"%]"},
+    volume:{label:"Volume (%)",min:0,max:100,step:5,value:100,suffix:"%",make:n=>"[volume="+n+"%]"},
+    pause:{label:"Pause (milliseconds)",min:0,max:10000,step:50,value:500,suffix:" ms",make:n=>"[pause="+n+"ms]"},
+    fade:{label:"Fade to volume (%)",min:0,max:100,step:5,value:25,suffix:"%",make:(n,d)=>"[fade="+n+"%/"+d+"ms]"},
+    emphasis:{label:"Emphasis (%)",min:0,max:100,step:5,value:60,suffix:"%",make:n=>"[emphasis="+n+"%]"},
+    ...Object.fromEntries(Object.keys(EXPRESSION_PRESETS).map(name=>[name,{label:name[0].toUpperCase()+name.slice(1)+" intensity (%)",min:0,max:100,step:5,value:100,suffix:"%",make:n=>"["+name+"="+n+"%]"}])),
+    neutral:{label:"Clear expression",make:()=>"[neutral]"},
+    reset:{label:"Reset all settings",make:()=>"[reset]"},
+    voice:{label:"Selected voice",make:()=>"[voice="+document.getElementById("voice").value+"]"}
+  };
+  for(const [key,spec] of Object.entries(specs)) choice.add(new Option(spec.label,key));
+  const value=document.createElement("input");value.type="range";value.id="command-value";value.setAttribute("aria-label","Command value");
+  const amount=document.createElement("output");amount.htmlFor="command-value";
+  const valueRow=labeled("Value",value);valueRow.append(amount);
+  const duration=document.createElement("input");duration.type="range";duration.id="command-duration";duration.min="50";duration.max="10000";duration.step="50";duration.value="500";duration.setAttribute("aria-label","Fade duration in milliseconds");
+  const durationOut=document.createElement("output");durationOut.htmlFor="command-duration";
+  const durationRow=labeled("Fade duration",duration);durationRow.append(durationOut);
+  const result=document.createElement("code");result.id="command-preview";result.setAttribute("aria-live","polite");
+  const insert=document.createElement("button");insert.type="button";insert.id="insert-command";insert.textContent="Insert command";
+  const hint=document.createElement("p");hint.textContent="Place the cursor before the words to affect. Inserting a command preserves your text; mid-word placement is not supported.";
+  const refresh=()=>{
+    const spec=specs[choice.value];
+    valueRow.hidden=spec.min===undefined;durationRow.hidden=choice.value!=="fade";
+    amount.textContent=value.value+(spec.suffix||"");durationOut.textContent=duration.value+" ms";
+    result.textContent=spec.make(Number(value.value),Number(duration.value));
+    insert.disabled=choice.value==="voice"&&!document.getElementById("voice").value;
+  };
+  const select=()=>{
+    const spec=specs[choice.value];
+    if(spec.min!==undefined){value.min=String(spec.min);value.max=String(spec.max);value.step=String(spec.step);value.value=String(spec.value);}
+    refresh();
+  };
+  choice.addEventListener("change",select);
+  value.addEventListener("input",refresh);duration.addEventListener("input",refresh);
+  document.getElementById("voice").addEventListener("change",refresh);
+  insert.addEventListener("click",()=>{
+    const tag=result.textContent,start=text.selectionStart,end=text.selectionEnd;
+    if(text.value.length+tag.length>MAX_TEXT_CHARS)return;
+    text.setRangeText(tag,start,start,"end");
+    text.setSelectionRange(start+tag.length,end+tag.length);
+    text.dispatchEvent(new Event("input",{bubbles:true}));text.focus();
+  });
+  root.append(legend,labeled("Command",choice),document.createElement("br"),valueRow,document.createElement("br"),durationRow,document.createElement("br"),result,document.createTextNode(" "),insert,hint);
+  select();
+  return root;
 }
 
 // Disabled controls stay in place. The disabled look is PRN UI's `.btn--disabled` class.
@@ -293,7 +362,7 @@ export function planSpeech(text, voiceIds = SCRIPT_VOICES) {
       const part = planPlainSpeech(span.text);
       const base = sentences.length;
       sentences.push(...part.sentences);
-      for (const [i, chunk] of part.chunks.entries()) chunks.push({...chunk, sentence: chunk.sentence + base, speed: span.speed, volume: span.volume, voice: span.voice, pitch: span.pitch, expression: span.expression, brightness: span.brightness, silenceBeforeMs: i === 0 ? span.pauseBeforeMs : 150});
+      for (const [i, chunk] of part.chunks.entries()) chunks.push({...chunk, sentence: chunk.sentence + base, speed: span.speed, volume: span.volume, voice: span.voice, pitch: span.pitch, expression: span.expression, brightness: span.brightness, ...(span.volumeRamp ? {volumeRamp:span.volumeRamp, rampLast:i===part.chunks.length-1} : {}), silenceBeforeMs: i === 0 ? span.pauseBeforeMs : 150});
     }
     return { sentences, chunks, totalWords: chunks.reduce((n,c) => n + c.words, 0), script };
   }
@@ -402,15 +471,24 @@ export function shiftSpeechPitch(samples, sampleRate, semitones) {
   return output;
 }
 
+// Sample-count-based linear gain envelope, with a constant endpoint after the fade.
+export function volumeRampGain(ramp,sampleRate,offset,index) {
+  const steps=Math.max(1,Math.round(ramp.durationMs*sampleRate/1000));
+  const t=Math.min(1,(offset+index)/steps);
+  return ramp.from+(ramp.to-ramp.from)*t;
+}
+export function applyVolumeRamp(samples,sampleRate,ramp,offset=0) {
+  return Float32Array.from(samples,(sample,i)=>sample*volumeRampGain(ramp,sampleRate,offset,i));
+}
 // Modest spectral tilt and peak protection for expression presets only.
-export function applyExpressionAudio(samples, sampleRate, brightness, gain) {
+export function applyExpressionAudio(samples, sampleRate, brightness, gain, ramp = null, offset = 0) {
   if (!Number.isFinite(brightness) || Math.abs(brightness) > .35 || !Number.isFinite(gain) || gain < 0 || gain > 1.4) throw Error("Invalid expression audio parameters");
   const output = new Float32Array(samples.length);
   const alpha = 1 - Math.exp(-2*Math.PI*1000/sampleRate);
   let low = 0, peak = 0;
   for (let i=0;i<samples.length;i++) {
     low += alpha*(samples[i]-low);
-    const value = (samples[i] + brightness*(samples[i]-low))*gain;
+    const value = (samples[i] + brightness*(samples[i]-low))*(ramp?volumeRampGain(ramp,sampleRate,offset,i):gain);
     if (!Number.isFinite(value)) throw Error("Invalid expression audio sample");
     output[i] = value;
     peak = Math.max(peak,Math.abs(value));
@@ -491,7 +569,8 @@ export async function generateSpeechPieces(engine, plan, voice, report, isCancel
     if (!engine.capabilities.speed && chunk.speed !== undefined && chunk.speed !== 1) throw Error(engine.label+": this engine does not support speed control");
   }
   const pieces = [], sentenceWords = sentences.map(() => 0);
-  let sampleRate, completedWords = 0, phonemized = 0, expressionChunks = 0, limitedChunks = 0;
+  let sampleRate, completedWords = 0, phonemized = 0, expressionChunks = 0, limitedChunks = 0, fadeCount=0, shortFades=0;
+  const fadeOffsets=new Map();
   const emit = (stage, extra = {}) => report({ stage, totalWords, completedWords, phonemized, phonemesAvailable:engine.capabilities.phonemes, engineId:engine.id, totalChunks: chunks.length, totalSentences: sentences.length, ...extra });
   emit("split", { sentences });
   try {
@@ -516,14 +595,23 @@ export async function generateSpeechPieces(engine, plan, voice, report, isCancel
       sampleRate = output.sampleRate;
       if (plan.script && chunk.silenceBeforeMs) pieces.push(new Float32Array(Math.round(sampleRate * chunk.silenceBeforeMs / 1000)));
       const shifted = chunk.pitch ? shiftSpeechPitch(output.audio, sampleRate, chunk.pitch) : output.audio;
+      const ramp=chunk.volumeRamp;
+      const rampOffset=ramp?(fadeOffsets.get(ramp.id)??0):0;
       if (chunk.expression) {
-        const shaped = applyExpressionAudio(shifted,sampleRate,chunk.brightness,chunk.volume);
+        const shaped = applyExpressionAudio(shifted,sampleRate,chunk.brightness,chunk.volume,ramp,rampOffset);
         expressionChunks++;
         if (shaped.peakScale < 1) limitedChunks++;
         pieces.push(shaped.audio);
       } else {
-        const rendered = plan.script && chunk.volume !== 1 ? Float32Array.from(shifted, sample => sample * chunk.volume) : shifted;
+        const rendered = ramp ? applyVolumeRamp(shifted,sampleRate,ramp,rampOffset) : plan.script && chunk.volume !== 1 ? Float32Array.from(shifted, sample => sample * chunk.volume) : shifted;
         pieces.push(rendered);
+      }
+      if(ramp){
+        const count=rampOffset+shifted.length;
+        if(chunk.rampLast){
+          fadeCount++;if(count-1<Math.round(ramp.durationMs*sampleRate/1000)) shortFades++;
+          fadeOffsets.delete(ramp.id);
+        }else fadeOffsets.set(ramp.id,count);
       }
       completedWords += chunk.words;
       sentenceWords[chunk.sentence] += chunk.words;
@@ -532,7 +620,7 @@ export async function generateSpeechPieces(engine, plan, voice, report, isCancel
     }
     if (isCancelled()) { emit("cancelled"); return null; }
     if (plan.script?.trailingPauseMs) pieces.push(new Float32Array(Math.round(sampleRate * plan.script.trailingPauseMs / 1000)));
-    if (plan.script) emit("script-applied", { scriptPlan: describeSpeechScript(plan.script), scriptSummary: "Rendered successfully: " + plan.script.commands.length + " validated command group(s); voice and supported speed settings passed to "+engine.label+", duration-preserving pitch shift (when requested), volume gain and requested silence applied to PCM. Settings that were overridden before speech use the last value. The speech engine may add its own natural pauses." + (expressionChunks ? " Experimental expression applied to "+expressionChunks+" chunk(s); this changes audio parameters, not model-native emotion. Peak protection reduced gain in "+limitedChunks+" chunk(s)." : "") });
+    if (plan.script) emit("script-applied", { scriptPlan: describeSpeechScript(plan.script), scriptSummary: "Rendered successfully: " + plan.script.commands.length + " validated command group(s); voice and supported speed settings passed to "+engine.label+", duration-preserving pitch shift (when requested), volume gain and requested silence applied to PCM. Settings that were overridden before speech use the last value. The speech engine may add its own natural pauses." + (expressionChunks ? " Experimental expression applied to "+expressionChunks+" chunk(s); this changes audio parameters, not model-native emotion. Peak protection reduced gain in "+limitedChunks+" chunk(s)." : "") + (fadeCount ? " Volume fades applied: "+fadeCount+". Short spans ending before the target: "+shortFades+"; following spans use the target volume." : "") });
     emit("encoding");
     return { pieces, sampleRate, ...(plan.script ? { gapSeconds: 0 } : {}) };
   } catch (error) { emit("error"); throw error; }

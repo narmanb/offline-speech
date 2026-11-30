@@ -269,6 +269,22 @@ test("the standalone application works offline", { timeout: 600_000 }, async (t)
       await page.$eval("#audio",el=>el.pause());
     });
 
+    await t.test("command editor inserts a fade without replacing selected script text",async()=>{
+      await setInput(page,"Hello there.","af_heart");
+      await page.$eval("#text",el=>el.setSelectionRange(0,5));
+      await page.select("#command-type","fade");
+      await page.$eval("#command-value",el=>{el.value="40";el.dispatchEvent(new Event("input",{bubbles:true}));});
+      await page.$eval("#command-duration",el=>{el.value="500";el.dispatchEvent(new Event("input",{bubbles:true}));});
+      assert.equal(await page.$eval("#command-preview",el=>el.textContent),"[fade=40%/500ms]");
+      await page.click("#insert-command");
+      assert.equal(await page.$eval("#text",el=>el.value),"[fade=40%/500ms]Hello there.");
+      assert.match(await page.$eval("#script-diagnostics",el=>el.textContent),/fade 100% → 40% over 500 ms/);
+      await page.click("#speak");
+      assert.match(await waitForEnd(page),/^Done/);
+      assertWav(await inspectWav(page));
+      assert.match(await page.$eval("#script-diagnostics",el=>el.textContent),/Volume fades applied: 1/);
+    });
+
     // Use controlled inference responses for deterministic failure and race tests.
     // The page's event handlers, state management, chunking, and WAV encoder stay real.
     await page.evaluate(async () => {
