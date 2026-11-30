@@ -3,10 +3,35 @@ import fs from "node:fs/promises";
 import puppeteer from "puppeteer-core";
 import {pathToFileURL} from "node:url";
 import path from "node:path";
+import {createServer} from "node:http";
 const chrome=process.env.CHROME_PATH;
 if(!chrome)throw Error("CHROME_PATH required");
 const browser=await puppeteer.launch({executablePath:chrome,headless:true,protocolTimeout:300000,args:["--no-sandbox","--disable-dev-shm-usage","--autoplay-policy=no-user-gesture-required"]});
+const html=await fs.readFile("dist/VoiceLab-Chatterbox-browser-test.html");
+const local=createServer((req,res)=>{res.writeHead(200,{"Content-Type":"text/html"});res.end(html);});
+await new Promise(resolve=>local.listen(0,"127.0.0.1",resolve));
 try{
+ const manager=await browser.newPage();
+ await manager.goto("http://127.0.0.1:"+local.address().port);
+ await manager.waitForFunction(()=>document.querySelector("#cache-state").textContent.includes("No accessible"));
+ await manager.evaluate(async()=>{
+  const cache=await caches.open("transformers-cache");
+  const root="https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/";
+  for(const file of ["config.json","onnx/language_model_q4.onnx_data"])
+   await cache.put(root+file,new Response("test",{headers:{"content-length":"4"}}));
+  await cache.put("https://huggingface.co/other/model/resolve/main/config.json",new Response("unrelated"));
+ });
+ await manager.reload();
+ await manager.waitForFunction(()=>document.querySelector("#cache-state").textContent.includes("Partial"));
+ assert.match(await manager.$eval("#cache-size",el=>el.textContent),/8 bytes/);
+ assert.equal(await manager.$eval("#memory-state",el=>el.textContent),"Not loaded");
+ manager.once("dialog",d=>d.accept());
+ await manager.click("#delete-model");
+ await manager.waitForFunction(()=>document.querySelector("#manager-status").textContent.includes("Removed 2"));
+ assert.equal(await manager.evaluate(async()=> (await (await caches.open("transformers-cache")).keys()).length),1);
+ assert.match(await manager.$eval("#cache-size",el=>el.textContent),/0 bytes/);
+ await manager.close();
+ console.log("Model manager: old default-cache entries recognized after reload, size calculated, targeted deletion preserved unrelated model.");
  const page=await browser.newPage();
  await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
  page.on("console",m=>{if(m.type()==="error"||m.type()==="warning")console.log(m.type(),m.text().slice(0,500));});
@@ -43,4 +68,4 @@ try{
  let peak=0;for(let i=44;i+1<bytes.length;i+=2)peak=Math.max(peak,Math.abs(bytes.readInt16LE(i)));assert.ok(peak>100);
  await fs.writeFile("dist/chatterbox-browser-live.wav",bytes);
  console.log("Real browser inference passed with network offline:",await page.$eval("#result-status",el=>el.textContent));
-}finally{await browser.close();}
+}finally{await browser.close();await new Promise(resolve=>local.close(resolve));}
