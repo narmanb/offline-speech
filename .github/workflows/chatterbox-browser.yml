@@ -1,0 +1,56 @@
+name: Chatterbox browser test
+on:
+  workflow_dispatch:
+  push:
+    branches: [voice-lab]
+    paths: ['src/chatterbox-browser.html', 'scripts/build-chatterbox-browser.mjs', 'scripts/test-chatterbox-browser.mjs', '.github/workflows/chatterbox-browser.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  browser:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: chatterbox-nano-reference-audio
+          run-id: 46348759759
+          github-token: ${{ github.token }}
+          path: dist/reference-audio/nano
+      - uses: actions/download-artifact@v4
+        with:
+          name: chatterbox-turbo-reference-audio
+          run-id: 46348759759
+          github-token: ${{ github.token }}
+          path: dist/reference-audio/turbo
+      - uses: actions/download-artifact@v4
+        with:
+          name: chatterbox-original-reference-audio
+          run-id: 46348759759
+          github-token: ${{ github.token }}
+          path: dist/reference-audio/original
+      - run: node scripts/build-chatterbox-browser.mjs
+      - name: Install Chrome
+        run: |
+          node --input-type=module <<'JS'
+          import {install, Browser, detectBrowserPlatform} from '@puppeteer/browsers';
+          import fs from 'node:fs';
+          import {PUPPETEER_REVISIONS} from 'puppeteer-core';
+          const b=await install({browser:Browser.CHROME,buildId:PUPPETEER_REVISIONS.chrome,platform:detectBrowserPlatform(),cacheDir:process.env.RUNNER_TEMP+'/chatterbox-browser'});
+          fs.appendFileSync(process.env.GITHUB_ENV,'CHROME_PATH='+b.executablePath+'\n');
+          JS
+      - run: node scripts/test-chatterbox-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: chatterbox-browser-test-html
+          path: |
+            dist/VoiceLab-Chatterbox-browser-test.html
+            dist/chatterbox-browser-live.wav
+          if-no-files-found: error
