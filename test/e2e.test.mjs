@@ -252,6 +252,23 @@ test("the standalone application works offline", { timeout: 600_000 }, async (t)
       assert.match(await page.$eval("#script-diagnostics", el => el.textContent), /Experimental expression applied to 1 chunk/);
     });
 
+    await t.test("test voice uses the selected voice, preserves the editor and replays a cached sample", async () => {
+      await page.evaluate(() => { window.testCalls = []; });
+      const draft="[pitch+2] This is my unfinished script.";
+      await setInput(page,draft,"am_fenrir");
+      await page.click("#test-voice");
+      assert.match(await waitForEnd(page), /^Done/);
+      assertWav(await inspectWav(page));
+      assert.equal(await page.$eval("#text", el=>el.value),draft);
+      const calls=await page.evaluate(()=>window.testCalls);
+      assert.deepEqual(calls.map(c=>[c.text,c.voice,c.speed]),[["Hello!","am_fenrir",1],["This is a sample of my voice.","am_fenrir",1],["How are you doing today?","am_fenrir",1]]);
+      await page.click("#test-voice");
+      await page.waitForFunction(()=>document.getElementById("status").textContent==="Done — playing the prepared speech.");
+      assert.equal(await page.evaluate(()=>window.testCalls.length),calls.length);
+      assert.equal(await page.$eval("#text", el=>el.value),draft);
+      await page.$eval("#audio",el=>el.pause());
+    });
+
     // Use controlled inference responses for deterministic failure and race tests.
     // The page's event handlers, state management, chunking, and WAV encoder stay real.
     await page.evaluate(async () => {
