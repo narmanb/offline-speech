@@ -23,13 +23,12 @@ jobs:
           python-version: '3.11'
       - run: python test/test_chatterbox_probe.py
   cpu-reference:
-    if: github.event_name == 'workflow_dispatch'
     needs: contract
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
       HF_HUB_DISABLE_XET: '1'
-      VARIANT: ${{ inputs.variant }}
+      VARIANT: ${{ github.event_name == 'workflow_dispatch' && inputs.variant || 'nano' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
