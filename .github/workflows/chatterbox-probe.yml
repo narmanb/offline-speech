@@ -10,7 +10,7 @@ on:
         default: nano
   push:
     branches: [voice-lab]
-    paths: ['scripts/chatterbox-probe.py', 'test/test_chatterbox_probe.py', 'scripts/chatterbox-client.mjs', 'scripts/test-chatterbox-client.mjs', '.github/workflows/chatterbox-probe.yml']
+    paths: ['scripts/chatterbox-probe.py', 'test/test_chatterbox_probe.py', 'scripts/chatterbox-client.mjs', 'scripts/test-chatterbox-client.mjs', 'scripts/chatterbox-local-ui.mjs', 'src/chatterbox-local.html', '.github/workflows/chatterbox-probe.yml']
 permissions:
   contents: read
 jobs:

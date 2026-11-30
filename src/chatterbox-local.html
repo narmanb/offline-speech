@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="local-token" content="__LOCAL_TOKEN__"><title>Voice Lab — local Chatterbox</title>
+<style>
+:root{color-scheme:dark light; font:16px/1.5 system-ui,sans-serif}body{max-width:680px;margin:0 auto;padding:20px}h1{font-size:1.45rem;margin-bottom:4px}p{margin:8px 0 16px}.panel{border:1px solid #8888;border-radius:12px;padding:16px;margin:16px 0}textarea{box-sizing:border-box;width:100%;min-height:160px;padding:12px;font:inherit;border-radius:8px}label{display:block;font-weight:600;margin:12px 0 5px}input[type=range]{width:100%;accent-color:#f08032}button,a.download{display:inline-block;box-sizing:border-box;min-height:44px;padding:10px 16px;border:1px solid #8888;border-radius:8px;font:inherit;margin:4px 4px 4px 0}button.primary{background:#dd7028;color:#111;font-weight:bold}button:disabled{opacity:.5}audio{display:block;width:100%;margin-top:12px}small{opacity:.8}output{font-variant-numeric:tabular-nums} [hidden]{display:none!important}
+</style></head><body>
+<h1>Voice Lab — Chatterbox</h1><p id="engine">Loading local connection…</p>
+<small>Desktop development prototype. Speech is generated on this computer, not by an online speech service. The model stays loaded.</small>
+<div class="panel">
+<label for="text">Text to speak</label><textarea id="text" maxlength="400">Hello! This is a continuous speech performance. How are you doing today?</textarea>
+<small id="count"></small><p id="native-note"></p><div id="tags"></div>
+<div id="expressive" hidden><label for="exaggeration">Emotional exaggeration <output id="exaggeration-value">50%</output></label><input id="exaggeration" type="range" min="0" max="100" value="50">
+<label for="cfg">CFG guidance <output id="cfg-value">50%</output></label><input id="cfg" type="range" min="0" max="100" value="50">
+<small>Whole-passage expression, not specific anger, fear or nervousness.</small></div>
+<button id="generate" class="primary" disabled>Generate speech</button>
+<p id="status" role="status" aria-live="polite">Connecting to the local model…</p>
+<audio id="audio" controls hidden></audio><a id="save" class="download" download="chatterbox-speech.wav" hidden>Save WAV</a>
+</div>
+<script nonce="__LOCAL_NONCE__">
+"use strict";
+const $=id=>document.getElementById(id);
+const token=document.querySelector('meta[name="local-token"]').content;
+const headers={"X-Local-Token":token};
+let features,busy=false,oldUrl;
+const status=text=>{$("status").textContent=text};
+const update=()=>{$("count").textContent=$("text").value.length+" / 400 characters";$("generate").disabled=!features||busy||!$("text").value.trim()};
+$("text").addEventListener("input",update);
+for(const id of ["exaggeration","cfg"]){$(id).addEventListener("input",()=>{$(id+"-value").textContent=$(id).value+"%"});}
+async function connect(){
+  const res=await fetch("/capabilities",{headers});
+  if(!res.ok)throw Error("Local connection failed");
+  const data=await res.json();features=data.features;
+  $("engine").textContent=features.engine+" · "+data.metadata.device+" · "+features.voices.join(", ");
+  $("text").maxLength=features.max_text_chars;
+  $("expressive").hidden=!features.exaggeration;
+  $("native-note").textContent=features.native_tags.length?"Native vocal sounds: insert a tag below. Named emotion commands are not supported.":"Adjust whole-passage exaggeration below. Named emotion commands are not supported.";
+  for(const tag of features.native_tags){
+    const b=document.createElement("button");b.type="button";b.textContent="["+tag+"]";
+    b.onclick=()=>{const t=$("text"),value=" ["+tag+"] ",start=t.selectionStart,end=t.selectionEnd;if(t.value.length-end+start+value.length<=t.maxLength){t.setRangeText(value,start,end,"end");t.focus();update();}};
+    $("tags").append(b);
+  }
+  status("Ready. Enter text and generate.");update();
+}
+$("generate").onclick=async()=>{
+  if(busy||!features)return;
+  busy=true;update();$("audio").pause();status("Generating locally…");
+  const started=performance.now();
+  const timer=setInterval(()=>status("Generating locally… "+Math.floor((performance.now()-started)/1000)+" seconds"),1000);
+  try{
+    const settings=features.exaggeration?{exaggeration:Number($("exaggeration").value)/100,cfg_weight:Number($("cfg").value)/100}:{};
+    const res=await fetch("/synthesize",{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({text:$("text").value,settings})});
+    if(!res.ok){const err=await res.json();throw Error(err.error||"Generation failed");}
+    const url=URL.createObjectURL(await res.blob());$("audio").src=url;$("audio").hidden=false;$("save").href=url;$("save").hidden=false;
+    if(oldUrl)URL.revokeObjectURL(oldUrl);oldUrl=url;
+    status("Generated "+res.headers.get("X-Audio-Seconds")+" seconds of speech in "+res.headers.get("X-Generation-Seconds")+" seconds.");
+    $("audio").play().catch(()=>{});
+  }catch(error){status("Error: "+error.message);}
+  finally{clearInterval(timer);busy=false;update();}
+};
+connect().catch(error=>status("Error: "+error.message));
+</script></body></html>
