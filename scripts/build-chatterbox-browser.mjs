@@ -11,4 +11,8 @@ for(const [key,label] of Object.entries(labels)){
 const template=await fs.readFile("src/chatterbox-browser.html","utf8");
 if(template.split("__SAMPLES_JSON__").length!==2)throw Error("Missing sample marker");
 await fs.mkdir("dist",{recursive:true});
-await fs.writeFile("dist/VoiceLab-Chatterbox-browser-test.html",template.replace("__SAMPLES_JSON__",()=>JSON.stringify(samples)));
+const manifest=JSON.parse(await fs.readFile("dist/chatterbox-manifest.json","utf8"));
+const hasher=await fs.readFile("dist/hash-wasm/package/dist/sha256.umd.min.js","utf8");
+const license=await fs.readFile("dist/hash-wasm/package/LICENSE","utf8");
+if(!hasher.includes("createSHA256")||/<\/script/i.test(hasher))throw Error("Unexpected checksum verifier");
+await fs.writeFile("dist/VoiceLab-Chatterbox-browser-test.html",template.replace("__SAMPLES_JSON__",()=>JSON.stringify(samples)).replace("__MODEL_MANIFEST__",()=>JSON.stringify(manifest)).replace("__HASH_WASM__",()=> "/* hash-wasm 4.12.0 license:\n"+license.replaceAll("*/","* /")+"\n*/\n"+hasher));

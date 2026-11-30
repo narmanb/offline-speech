@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [voice-lab]
-    paths: ['src/chatterbox-browser.html', 'scripts/build-chatterbox-browser.mjs', 'scripts/test-chatterbox-browser.mjs', '.github/workflows/chatterbox-browser.yml']
+    paths: ['src/chatterbox-browser.html', 'scripts/build-chatterbox-browser.mjs', 'scripts/prepare-chatterbox-manifest.mjs', 'scripts/test-chatterbox-browser.mjs', '.github/workflows/chatterbox-browser.yml']
 permissions:
   contents: read
   actions: read
@@ -35,6 +35,12 @@ jobs:
           run-id: 46348759759
           github-token: ${{ github.token }}
           path: dist/reference-audio/original
+      - run: node scripts/prepare-chatterbox-manifest.mjs
+      - name: Embed pinned incremental checksum verifier
+        run: |
+          mkdir -p dist/hash-wasm
+          npm pack hash-wasm@4.12.0 --pack-destination dist/hash-wasm
+          tar -xzf dist/hash-wasm/hash-wasm-4.12.0.tgz -C dist/hash-wasm
       - run: node scripts/build-chatterbox-browser.mjs
       - name: Install Chrome
         run: |

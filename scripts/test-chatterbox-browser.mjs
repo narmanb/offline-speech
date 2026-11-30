@@ -30,6 +30,30 @@ try{
  await manager.waitForFunction(()=>document.querySelector("#manager-status").textContent.includes("Removed 2"));
  assert.equal(await manager.evaluate(async()=> (await (await caches.open("transformers-cache")).keys()).length),1);
  assert.match(await manager.$eval("#cache-size",el=>el.textContent),/0 bytes/);
+ assert.equal(await manager.$eval("#manual-load",el=>el.disabled),true);
+ assert.equal(await manager.$$("#file-list li").then(x=>x.length),13);
+ await manager.evaluate(async()=>{
+  const data=new DataTransfer();
+  data.items.add(new File(["invalid"],"config.json"));
+  data.items.add(new File(["invalid"],"random-model.onnx"));
+  const input=document.querySelector("#model-files");input.files=data.files;input.dispatchEvent(new Event("change"));
+ });
+ await manager.waitForFunction(()=>document.querySelector("#manual-state").textContent.includes("incorrect file size"));
+ assert.match(await manager.$eval("#manual-state",el=>el.textContent),/not part of the approved model/);
+ assert.equal(await manager.$eval("#manual-load",el=>el.disabled),true);
+ // Verify a genuine small config file against its embedded SHA-256.
+ const config=await (await fetch("https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/config.json")).arrayBuffer();
+ await manager.evaluate(bytes=>{
+  const data=new DataTransfer();data.items.add(new File([new Uint8Array(bytes)],"config.json"));
+  const input=document.querySelector("#model-files");input.files=data.files;input.dispatchEvent(new Event("change"));
+ },Array.from(new Uint8Array(config)));
+ await manager.waitForFunction(()=>document.querySelector("#manual-state").textContent.includes("Verified 1/13"));
+ await manager.click("#manual-save");
+ await manager.waitForFunction(()=>document.querySelector("#manual-state").textContent.includes("Saved 1 verified files"));
+ assert.equal(await manager.evaluate(async()=>!!await(await caches.open("transformers-cache")).match("https://huggingface.co/onnx-community/chatterbox-ONNX/resolve/3cab09af388d3f02bba43443fce88c1f4525ac43/config.json")),true);
+ await manager.click("#manual-clear");
+ assert.equal(await manager.$eval("#manual-load",el=>el.disabled),true);
+ console.log("Manual import: wrong files rejected, valid config verified by SHA-256 and saved.");
  await manager.close();
  console.log("Model manager: old default-cache entries recognized after reload, size calculated, targeted deletion preserved unrelated model.");
  const page=await browser.newPage();
