@@ -561,12 +561,72 @@ export function createKokoroEngine(tts, voices = [...SCRIPT_VOICES]) {
       return {audio:output.audio,sampleRate:output.sampling_rate};
     }});
 }
+// A platform supplies a local request transport (desktop subprocess or future
+// Android native bridge). No network service is implied by this interface.
+export function decodeSpeechWav(bytes, expectedRate) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 46) throw Error("Invalid speech WAV");
+  const d = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const str = (offset,n) => String.fromCharCode(...bytes.subarray(offset,offset+n));
+  if (str(0,4)!=="RIFF" || str(8,4)!=="WAVE" || d.getUint32(4,true)!==bytes.length-8 ||
+      str(12,4)!=="fmt " || d.getUint32(16,true)!==16 || d.getUint16(20,true)!==1 ||
+      d.getUint16(22,true)!==1 || d.getUint16(34,true)!==16 || str(36,4)!=="data")
+    throw Error("Expected mono PCM16 WAV");
+  const sampleRate=d.getUint32(24,true), length=d.getUint32(40,true);
+  if (sampleRate!==expectedRate || d.getUint32(28,true)!==sampleRate*2 ||
+      d.getUint16(32,true)!==2 || length!==bytes.length-44 || length%2)
+    throw Error("Invalid speech WAV metadata");
+  const audio=new Float32Array(length/2);
+  for(let i=0;i<audio.length;i++) audio[i]=d.getInt16(44+i*2,true)/32768;
+  return {audio,sampleRate};
+}
+export function createChatterboxEngine(features, request, settings = {}) {
+  const labels={"chatterbox-nano":"Chatterbox Nano","chatterbox-turbo":"Chatterbox Turbo","chatterbox-original":"Chatterbox"};
+  if (!Object.hasOwn(labels,features?.engine) || features.transport!=="local-stdio-v1" ||
+      !Array.isArray(features.voices) || features.sample_rate!==24000 ||
+      !Number.isInteger(features.max_text_chars) || features.max_text_chars<1 ||
+      !Array.isArray(features.native_tags) || typeof features.exaggeration!=="boolean" ||
+      typeof request!=="function") throw Error("Unsupported Chatterbox worker contract");
+  const tags=new Set(features.native_tags);
+  const config={...settings};
+  for(const [key,value] of Object.entries(config)) {
+    const supported=key==="temperature" || key==="exaggeration"&&features.exaggeration || key==="cfg_weight"&&features.cfg_weight;
+    const min=key==="temperature"?.1:0, max=key==="temperature"?1.5:1;
+    if(!supported || typeof value!=="number" || !Number.isFinite(value)||value<min||value>max)
+      throw Error("Unsupported Chatterbox setting: "+key);
+  }
+  const engine=createSpeechEngine({id:features.engine,label:labels[features.engine],voices:features.voices,
+    capabilities:{speed:false,phonemes:false},
+    async synthesize({text}) {
+      if(typeof text!=="string"||!text.trim()||text.length>features.max_text_chars) throw Error("Chatterbox utterance exceeds supported length or is empty");
+      const plain=text.replace(/\[([^\[\]]+)\]/g,(_,tag)=>{
+        if(!tags.has(tag)) throw Error("Unsupported native Chatterbox command: "+tag);
+        return "";
+      });
+      if(/[\[\]]/.test(plain)||!plain.trim()) throw Error("Invalid Chatterbox utterance");
+      const reply=await request({action:"synthesize",text,settings:config});
+      if(!reply?.ok)throw Error(reply?.error||"Chatterbox synthesis failed");
+      if(typeof reply.wav_base64!=="string"||reply.wav_base64.length>24*1024*1024)throw Error("Invalid Chatterbox audio response");
+      const bytes=Uint8Array.from(atob(reply.wav_base64),c=>c.charCodeAt(0));
+      return decodeSpeechWav(bytes,features.sample_rate);
+    }});
+  return Object.freeze({...engine,performanceMode:true,maxTextChars:features.max_text_chars,nativeTags:Object.freeze([...tags]),exaggeration:features.exaggeration});
+}
+// Performance mode intentionally uses one inference for the whole utterance,
+// not the word/sentence splitter used for precision DSP. Reject incompatible
+// tags instead of silently falling back to simulated emotions.
+export async function renderChatterboxPerformance(engine,text,voice) {
+  if(!engine?.performanceMode)throw Error("A Chatterbox performance engine is required");
+  const result=await engine.synthesize({text,voice},{});
+  return {pieces:[result.audio],sampleRate:result.sampleRate,gapSeconds:0};
+}
+
 // Catalog entries are metadata, not downloadable or installed model packs.
 // Keep model storage and platform-specific inference out of the script parser.
 export const SPEECH_ENGINE_CATALOG = Object.freeze([
   Object.freeze({id:"kokoro",label:"Kokoro",included:true}),
   Object.freeze({id:"chatterbox-nano",label:"Chatterbox Nano",included:false}),
   Object.freeze({id:"chatterbox-turbo",label:"Chatterbox Turbo",included:false}),
+  Object.freeze({id:"chatterbox-original",label:"Chatterbox",included:false}),
 ]);
 export function createEngineRegistry() {
   const engines = new Map();

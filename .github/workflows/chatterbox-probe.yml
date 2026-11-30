@@ -10,7 +10,7 @@ on:
         default: nano
   push:
     branches: [voice-lab]
-    paths: ['scripts/chatterbox-probe.py', 'test/test_chatterbox_probe.py', '.github/workflows/chatterbox-probe.yml']
+    paths: ['scripts/chatterbox-probe.py', 'test/test_chatterbox_probe.py', 'scripts/chatterbox-client.mjs', 'scripts/test-chatterbox-client.mjs', '.github/workflows/chatterbox-probe.yml']
 permissions:
   contents: read
 jobs:
@@ -42,6 +42,10 @@ jobs:
       - run: python -m pip install 'chatterbox-tts @ git+https://github.com/resemble-ai/chatterbox.git@ab55923c27757c90cfcc407baa57dc25a7d25217'
       - run: python scripts/chatterbox-probe.py install --model "$VARIANT"
       - run: python scripts/chatterbox-probe.py compare --model "$VARIANT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/test-chatterbox-client.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: chatterbox-${{ matrix.variant }}-reference-audio

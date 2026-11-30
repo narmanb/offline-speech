@@ -300,7 +300,7 @@ test("expression audio is bounded, finite, and honors mute without changing dura
 test("engine registry distinguishes optional catalog entries from actual loaded engines", async () => {
   const { createEngineRegistry, createSpeechEngine } = await import("../src/audio.mjs");
   const registry=createEngineRegistry();
-  assert.equal(registry.list().length,3);
+  assert.equal(registry.list().length,4);
   assert.ok(registry.list().every(p=>!p.loaded));
   assert.throws(()=>registry.get("chatterbox-nano"),/not loaded/);
   const engine=createSpeechEngine({id:"mock-native",label:"Mock native",voices:["sample"],
@@ -350,4 +350,33 @@ test("volume fades use the previous volume, span multiple chunks, and persist th
   assert.equal(result.pieces[2][0],.1875);
   assert.equal(result.pieces[2][600],0);
   assert.match(events.find(e=>e.stage==="script-applied").scriptSummary,/Volume fades applied: 1. Short spans ending before the target: 0/);
+});
+
+
+test("Chatterbox performance mode preserves a complete utterance and native tag in one inference",async()=>{
+  const {createChatterboxEngine,renderChatterboxPerformance,encodeWav}=await import("../src/audio.mjs");
+  const features={engine:"chatterbox-nano",transport:"local-stdio-v1",voices:["bundled"],native_tags:["chuckle"],max_text_chars:400,sample_rate:24000,exaggeration:false,cfg_weight:false};
+  const wav=await encodeWav([new Float32Array([.5,-.5,0])],24000,0).arrayBuffer();
+  const calls=[];
+  const engine=createChatterboxEngine(features,async req=>{calls.push(req);return {ok:true,wav_base64:Buffer.from(wav).toString("base64")};});
+  const text="Hello. [chuckle] Still the same speaker?";
+  const result=await renderChatterboxPerformance(engine,text,"bundled");
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].text,text);
+  assert.equal(result.sampleRate,24000);
+  assert.equal(result.pieces.length,1);
+  assert.equal(result.pieces[0][1],-.5);
+  for(const bad of ["[angry=85%] Hello","[pitch+3] Hello","Hello [chuckle","[chuckle]","x".repeat(401)])
+    await assert.rejects(renderChatterboxPerformance(engine,bad,"bundled"));
+  assert.equal(calls.length,1);
+  assert.throws(()=>createChatterboxEngine(features,async()=>{},{exaggeration:.85}),/Unsupported/);
+});
+test("Chatterbox accepts original model exaggeration and rejects corrupt PCM",async()=>{
+  const {createChatterboxEngine,renderChatterboxPerformance}=await import("../src/audio.mjs");
+  const features={engine:"chatterbox-original",transport:"local-stdio-v1",voices:["bundled"],native_tags:[],max_text_chars:400,sample_rate:24000,exaggeration:true,cfg_weight:true};
+  const engine=createChatterboxEngine(features,async req=>{
+    assert.deepEqual(req.settings,{exaggeration:.85});
+    return {ok:true,wav_base64:"AA=="};
+  },{exaggeration:.85});
+  await assert.rejects(renderChatterboxPerformance(engine,"Hello","bundled"),/Invalid speech WAV/);
 });
