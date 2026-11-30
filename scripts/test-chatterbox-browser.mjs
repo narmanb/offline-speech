@@ -11,6 +11,8 @@ try{
  await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true});
  page.on("console",m=>{if(m.type()==="error"||m.type()==="warning")console.log(m.type(),m.text().slice(0,500));});
  page.on("pageerror",e=>console.log("Page error:",e.message));
+ page.on("workercreated",w=>console.log("Worker created:",w.url()));
+ page.on("workerdestroyed",w=>console.log("Worker destroyed:",w.url()));
  page.on("requestfailed",r=>console.log("Failed resource:",r.url().slice(0,220),r.failure()?.errorText));
  await page.goto(pathToFileURL(path.resolve("dist/VoiceLab-Chatterbox-browser-test.html")).href,{waitUntil:"load",timeout:60000});
  const buttons=await page.$$("#samples button");assert.equal(buttons.length,6);

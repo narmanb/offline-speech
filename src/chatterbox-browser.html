@@ -58,8 +58,8 @@ function cleanup(msg){serial++;if(worker)worker.terminate();worker=null;voiceDir
 $('stop').onclick=()=>{cleanup('Model stopped and unloaded. Saved audio is retained.');$('result-status').textContent='Stopped.';};
 $('load').onclick=()=>{
  if(phase!=='idle')return;const id=++serial;phaseSet('loading');$('status').textContent='Starting local browser engine…';$('progress').hidden=false;$('progress').removeAttribute('value');
- const url=URL.createObjectURL(new Blob([WORKER_CODE],{type:'text/javascript'}));try{worker=new Worker(url,{type:'module'});}catch(e){URL.revokeObjectURL(url);cleanup('Worker could not start: '+e.message);return;}URL.revokeObjectURL(url);
- worker.onerror=e=>{if(id===serial)cleanup('Browser engine error: '+(e.message||'could not load runtime'));};
+ const url=URL.createObjectURL(new Blob([WORKER_CODE],{type:'text/javascript'}));try{worker=new Worker(url);}catch(e){URL.revokeObjectURL(url);cleanup('Worker could not start: '+e.message);return;}worker.addEventListener('message',()=>URL.revokeObjectURL(url),{once:true});worker.addEventListener('error',()=>URL.revokeObjectURL(url),{once:true});
+ worker.onerror=e=>{if(id===serial)cleanup('Browser engine error: '+(e.message||'Worker could not start from this page origin.')+(e.lineno?' (line '+e.lineno+')':''));};
  worker.onmessage=({data:m})=>{if(id!==serial)return;
   if(m.type==='status'){(phase==='generating'?$('result-status'):$('status')).textContent=m.text;}
   if(m.type==='progress'){const pct=Number(m.progress);$('status').textContent='Loading '+(m.file||'model')+' · '+(m.status||'')+(Number.isFinite(pct)?' '+Math.round(pct)+'%':'');if(Number.isFinite(pct))$('progress').value=Math.max(0,Math.min(100,pct));else $('progress').removeAttribute('value');}
