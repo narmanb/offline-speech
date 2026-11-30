@@ -26,9 +26,13 @@ jobs:
     needs: contract
     runs-on: ubuntu-22.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.variant) || '["nano","turbo","original"]') }}
     env:
       HF_HUB_DISABLE_XET: '1'
-      VARIANT: ${{ github.event_name == 'workflow_dispatch' && inputs.variant || 'nano' }}
+      VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,6 +44,6 @@ jobs:
       - run: python scripts/chatterbox-probe.py compare --model "$VARIANT"
       - uses: actions/upload-artifact@v4
         with:
-          name: chatterbox-reference-audio
+          name: chatterbox-${{ matrix.variant }}-reference-audio
           path: dist/chatterbox-probe/
           if-no-files-found: error
