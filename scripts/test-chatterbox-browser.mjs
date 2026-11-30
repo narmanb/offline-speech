@@ -54,6 +54,24 @@ try{
  await manager.click("#manual-clear");
  assert.equal(await manager.$eval("#manual-load",el=>el.disabled),true);
  console.log("Manual import: wrong files rejected, valid config verified by SHA-256 and saved.");
+ await manager.setViewport({width:360,height:800,isMobile:true,hasTouch:true});
+ const layout=await manager.evaluate(()=>{
+  document.querySelector("#download-details").hidden=false;
+  lastActivity=performance.now();rateTime=performance.now()-1500;
+  const next=document.querySelector("textarea").closest("section");
+  const update=(file,loaded)=>handleProgress({file,loaded,total:591300000,progress:loaded/5913000,status:"progress"});
+  update("onnx/speech_encoder.onnx_data",50000000);
+  const first=next.getBoundingClientRect().top+scrollY;
+  update("onnx/language_model_q4.onnx_data",60000000);
+  const second=next.getBoundingClientRect().top+scrollY;
+  lastActivity=performance.now()-65000;updateDownloadMonitor();
+  const third=next.getBoundingClientRect().top+scrollY;
+  return {first,second,third,rate:transferReadBytes};
+ });
+ assert.equal(layout.first,layout.second,"Filename changes must not move speech panel");
+ assert.equal(layout.second,layout.third,"Stall warning must not move speech panel");
+ assert.equal(layout.rate,110000000);
+ console.log("Mobile progress panel stays fixed across concurrent file changes and stall warning.");
  await manager.close();
  console.log("Model manager: old default-cache entries recognized after reload, size calculated, targeted deletion preserved unrelated model.");
  const page=await browser.newPage();
