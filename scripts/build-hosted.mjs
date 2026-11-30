@@ -11,6 +11,7 @@ import { prnuiCss } from "./prnui.mjs";
 import { LIBRARY_FILES, MODEL_FILES, MODEL_ID, VOICES } from "../src/assets.mjs";
 import { MODEL_INTEGRITY } from "../src/model-integrity.mjs";
 import { verifyFile } from "./files.mjs";
+import { embedVoicePreviews } from "./voice-previews.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -71,7 +72,7 @@ export async function buildHosted({ root = ROOT, output = path.join(root, "dist"
     writeAsset("kokoro-js", Buffer.from("// Modified for offline-speech: local ESM imports and app-managed voice caching.\n" + kokoro), "text/javascript", "kokoro.js");
     const sourceNames = ["index.html", "style.css", "favicon.svg", "app.js", "updates.js", "storage.js", "tts-worker.js", "sw.js"];
     const files = Object.fromEntries(sourceNames.map((name) => [name, fs.readFileSync(path.join(root, "src", "hosted", name), "utf8")]));
-    files["audio.js"] = fs.readFileSync(path.join(root, "src", "audio.mjs"), "utf8");
+    files["audio.js"] = embedVoicePreviews(fs.readFileSync(path.join(root, "src", "audio.mjs"), "utf8"),root);
     files["THIRD_PARTY_NOTICES.txt"] = fs.readFileSync(path.join(root, "THIRD_PARTY_NOTICES.txt"), "utf8");
     files["prnui.css"] = prnuiCss(root);
     files["index.html"] = files["index.html"]

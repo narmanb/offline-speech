@@ -43,3 +43,11 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   main { padding: 24px 14px; }
   .metric-grid.resources { grid-template-columns: 1fr; }
 }
+
+#command-editor { margin: 14px 0; padding: 12px; min-width: 0; border: 1px solid var(--text-muted); border-radius: 8px; }
+#command-editor legend { font-weight: 600; padding: 0 6px; }
+#command-editor label { display: block; margin: 8px 0; }
+#command-editor select, #command-editor input[type=range] { display: block; max-width: 100%; width: 100%; margin: 6px 0; }
+#command-editor output { display: block; font-variant-numeric: tabular-nums; }
+#command-editor button { min-height: 44px; margin: 6px 0; }
+#voice-preview-status:empty { display: none; }

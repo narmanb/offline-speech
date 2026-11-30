@@ -1,7 +1,9 @@
 // Shared speech preparation, progress, and WAV helpers, also inlined by the build.
 export const MAX_TEXT_CHARS = 20_000;
 // The same unmodified phrase is used for every voice, for fair comparison.
-export const VOICE_PREVIEW_TEXT = "Hello! This is a sample of my voice. How are you doing today?";
+export const VOICE_PREVIEW_TEXT = "the bear ate my cum";
+// Build-time substitution: never synthesize from the Test voice button.
+export const VOICE_PREVIEW_AUDIO = {};
 
 // Voice Lab script v0.4: strict controls, volume fades and experimental expression.
 const SCRIPT_VOICES = new Set(("af_alloy af_aoede af_bella af_heart af_jessica af_kore af_nicole af_nova af_river af_sarah af_sky am_adam am_echo am_eric am_fenrir am_liam am_michael am_onyx am_puck am_santa bf_alice bf_emma bf_isabella bf_lily bm_daniel bm_fable bm_george bm_lewis").split(" "));
@@ -186,7 +188,7 @@ export function setupSpeechForm() {
   if (label) label.textContent = `Text to speak (up to ${MAX_TEXT_CHARS.toLocaleString("en-US")} characters)`;
   const details = document.createElement("details");
   const summary = document.createElement("summary");
-  summary.textContent = "Voice Lab · speech scripting v0.4";
+  summary.textContent = "Scripting reference and diagnostics · v0.4.1";
   const help = document.createElement("p");
   help.textContent = "Try: Hello. [speed=75%,volume=60%] Slow and quiet. [pause=500ms][voice=am_fenrir] Another voice. [reset] Back to normal. Speed 50–200%; volume 0–100%; relative +/− percentage points; pause 0–10s; voice IDs such as af_heart. Pitch: [pitch+3], [pitch-2], [pitch=0] in semitones, range ±12; pitch processing preserves duration but is experimental. Experimental expression: [angry,excited=50%], [happy], [sad], [nervous], [bored], [sinister], [scared], [stress+2], [emphasis=60%], [neutral]. Emotions and emphasis expire at the end of a sentence; [neutral] clears them sooner. These are parameter-based approximations, not model-native acting or lexical stress. Volume transition: [fade=20%/500ms] changes from the previous volume to 20% over 500 ms of the next spoken span. If the span ends early the next span starts at the target. Pitch/speed ramps and mid-word edits are not supported yet.";
   const preview = document.createElement("pre");
@@ -200,8 +202,8 @@ export function setupSpeechForm() {
     text.value = "Hello. [speed=75%,volume=60%] Slow and quiet. [pause=500ms][voice=am_fenrir] Another voice. [reset] Back to normal.";
     text.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  details.append(summary, help, example, createCommandEditor(text), preview);
-  text.closest(".field").after(details);
+  details.append(summary, help, example, preview);
+  text.closest(".field").after(createCommandEditor(text), details);
   const validate = () => {
     try { const script = parseSpeechScript(text.value); preview.textContent = describeSpeechScript(script); if (script) details.open = true; }
     catch (error) { preview.textContent = error.message; details.open = true; }
@@ -213,8 +215,8 @@ export function setupSpeechForm() {
 // A small, keyboard accessible command builder. Insert at the caret or just
 // before a selected passage; never replace selected text or the user's draft.
 export function createCommandEditor(text) {
-  const root=document.createElement("fieldset");
-  const legend=document.createElement("legend"); legend.textContent="Insert speech command";
+  const root=document.createElement("fieldset"); root.id="command-editor";
+  const legend=document.createElement("legend"); legend.textContent="Visual command editor";
   const labeled=(name,control)=>{const label=document.createElement("label"); label.append(document.createTextNode(name+" "),control); return label;};
   const choice=document.createElement("select"); choice.id="command-type";
   const specs={
@@ -222,7 +224,7 @@ export function createCommandEditor(text) {
     speed:{label:"Speed (%)",min:50,max:200,step:5,value:100,suffix:"%",make:n=>"[speed="+n+"%]"},
     volume:{label:"Volume (%)",min:0,max:100,step:5,value:100,suffix:"%",make:n=>"[volume="+n+"%]"},
     pause:{label:"Pause (milliseconds)",min:0,max:10000,step:50,value:500,suffix:" ms",make:n=>"[pause="+n+"ms]"},
-    fade:{label:"Fade to volume (%)",min:0,max:100,step:5,value:25,suffix:"%",make:(n,d)=>"[fade="+n+"%/"+d+"ms]"},
+    fade:{label:"Volume transition (fade)",min:0,max:100,step:5,value:25,suffix:"%",make:(n,d)=>"[fade="+n+"%/"+d+"ms]"},
     emphasis:{label:"Emphasis (%)",min:0,max:100,step:5,value:60,suffix:"%",make:n=>"[emphasis="+n+"%]"},
     ...Object.fromEntries(Object.keys(EXPRESSION_PRESETS).map(name=>[name,{label:name[0].toUpperCase()+name.slice(1)+" intensity (%)",min:0,max:100,step:5,value:100,suffix:"%",make:n=>"["+name+"="+n+"%]"}])),
     neutral:{label:"Clear expression",make:()=>"[neutral]"},
@@ -262,8 +264,39 @@ export function createCommandEditor(text) {
     text.dispatchEvent(new Event("input",{bubbles:true}));text.focus();
   });
   root.append(legend,labeled("Command",choice),document.createElement("br"),valueRow,document.createElement("br"),durationRow,document.createElement("br"),result,document.createTextNode(" "),insert,hint);
-  select();
+  choice.value="fade"; select();
   return root;
+}
+
+// The preview is a separate audio player with build-time WAV data. It never
+// touches the model, editor, generated WAV, or inference cache.
+export function setupVoicePreview(samples = VOICE_PREVIEW_AUDIO) {
+  const button=document.getElementById("test-voice");
+  const voice=document.getElementById("voice");
+  const status=document.getElementById("voice-preview-status");
+  const mainAudio=document.getElementById("audio");
+  const audio=new Audio();
+  let attempt=0;
+  const refresh=()=>setControlEnabled("test-voice",typeof samples[voice.value]==="string");
+  const stop=()=>{attempt++;audio.pause();audio.removeAttribute("src");audio.load();status.textContent="";};
+  voice.addEventListener("change",()=>{stop();refresh();});
+  button.addEventListener("click",()=>{
+    const data=samples[voice.value];
+    if(!data)return;
+    stop();mainAudio.pause();
+    const current=++attempt;
+    audio.src="data:audio/wav;base64,"+data;
+    status.textContent="Playing saved voice sample.";
+    audio.play().catch(error=>{if(current===attempt)status.textContent="Voice sample could not play: "+error.message;});
+  });
+  audio.addEventListener("ended",()=>{status.textContent="Voice sample finished.";});
+  mainAudio.addEventListener("play",stop);
+  document.getElementById("speak").addEventListener("click",stop);
+  document.getElementById("cancel").addEventListener("click",stop);
+  document.getElementById("clear-audio-cache").addEventListener("click",stop);
+  refresh();
+  if(!Object.keys(samples).length)status.textContent="Saved samples are not included in this development build.";
+  return {stop,refresh};
 }
 
 // Disabled controls stay in place. The disabled look is PRN UI's `.btn--disabled` class.

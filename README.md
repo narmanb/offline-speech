@@ -233,3 +233,7 @@ Test voice plays the same short, unmodified sample in the selected voice without
 ### Scripting v0.4 — volume fades and command insertion
 
 `[fade=20%/500ms]` linearly changes the base volume from its previous value to 20% across 500ms of rendered speech in the next span (1ms–10s). The target persists. Inserted silence between chunks does not advance the fade; if the span ends early, diagnostics report this and the next span uses the target. Expression gain is included, with peak protection when applicable. Pitch and speed ramps remain unimplemented. The command editor generates tags with a selection and sliders, inserting them at the caret or before selected text without overwriting the draft.
+
+### v0.4.1 — instant prerecorded voice previews
+
+Test voice plays a pre-rendered sample for each included voice, never invokes the model, and preserves the editor and last generated WAV. All preview WAVs are generated at build time by `scripts/generate-voice-previews.mjs` from the same offline Kokoro model; release CI rebuilds both targets with the validated clips embedded. The command editor is now visible by default, with Volume transition (fade) selected. A development build without the generated preview data disables Test voice rather than generating a sample on demand.

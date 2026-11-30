@@ -1,5 +1,5 @@
 import { watchUpdates, restoreUpdateDraft, reloadUpdate } from "./updates.js";
-import { renderSpeechProgress, resetSpeechProgress, setupTheme, setupSpeechForm, speechInputError, setControlEnabled, createSpeechCache, renderSpeechCache, createSpeechPlayer, VOICE_PREVIEW_TEXT } from "./audio.js";
+import { renderSpeechProgress, resetSpeechProgress, setupTheme, setupSpeechForm, speechInputError, setControlEnabled, createSpeechCache, renderSpeechCache, createSpeechPlayer, setupVoicePreview } from "./audio.js";
 import { MANIFEST } from "./manifest.js";
 import { BASE, PREFIX, SHELL_CACHE, TOTAL_BYTES, getUsage, installAssets, deleteAssets, versioned } from "./storage.js";
 
@@ -16,6 +16,7 @@ setupTheme();
 setupSpeechForm();
 const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(PREFIX) : null;
 for (const { id, label } of MANIFEST.voices) $("voice").add(new Option(label, id));
+const voicePreview=setupVoicePreview();
 
 restoreUpdateDraft();
 
@@ -44,7 +45,6 @@ function controls() {
   renderSpeechCache(speechCache);
   if (speaking) setControlEnabled("clear-audio-cache", false);
   setControlEnabled("speak", (ready || canReplay) && !speaking && !deleting);
-  setControlEnabled("test-voice", (ready || speechCache.has(VOICE_PREVIEW_TEXT, $("voice").value)) && !speaking && !deleting);
   setControlEnabled("voice", !speaking);
   setControlEnabled("cancel", speaking || !$("audio").paused);
   const step = canReplay ? 3 : !usage.complete ? 1 : !ready ? 2 : 3;
@@ -144,9 +144,10 @@ async function loadModel() {
   ramEstimate();
   controls();
 }
-function speak(preview = false) {
+function speak() {
   if (speaking || deleting) return;
-  const text = preview ? VOICE_PREVIEW_TEXT : $("text").value;
+  voicePreview.stop();
+  const text = $("text").value;
   const voice = $("voice").value;
   const cachedUrl = speechCache.get(text, voice);
   if (cachedUrl) {
@@ -230,7 +231,6 @@ $("clear-audio-cache").addEventListener("click", () => {
   controls(); setStatus("Audio cache cleared. Saved model files and model loading are unchanged.");
 });
 $("speak").addEventListener("click", () => speak());
-$("test-voice").addEventListener("click", () => speak(true));
 $("text").addEventListener("input", controls);
 $("voice").addEventListener("change", controls);
 $("cancel").addEventListener("click", () => {

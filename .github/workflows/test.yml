@@ -54,6 +54,10 @@ jobs:
           const browser = await install({ browser: Browser.CHROME, buildId: PUPPETEER_REVISIONS.chrome, platform: detectBrowserPlatform(), cacheDir: process.env.RUNNER_TEMP + '/offline-speech-browser' });
           fs.appendFileSync(process.env.GITHUB_ENV, `CHROME_PATH=${browser.executablePath}\n`);
           JS
+      - name: Prerender voice samples and rebuild standalone and hosted apps
+        run: |
+          node scripts/generate-voice-previews.mjs
+          npm run build
       - run: npm run test:e2e
         env:
           CHROME_NO_SANDBOX: '1'

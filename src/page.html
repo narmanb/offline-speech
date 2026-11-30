@@ -36,10 +36,11 @@
           <div class="chamfer field-control"><select id="voice" class="field-input native-select" aria-label="Voice"></select><span class="select-caret"></span></div>
         </div>
         <button id="speak" class="chamfer btn btn--orange btn--disabled" type="button" disabled><span>Speak</span></button>
-        <button id="test-voice" class="chamfer btn btn--muted btn--disabled" type="button" disabled title="Play a standard sample without changing your script"><span>Test voice</span></button>
+        <button id="test-voice" class="chamfer btn btn--muted btn--disabled" type="button" disabled title="Play a prerecorded sample immediately — no speech generation"><span>Test voice</span></button>
         <button id="cancel" class="chamfer btn btn--muted btn--disabled" type="button" disabled><span>Stop</span></button>
         <a id="download" class="chamfer btn btn--orange btn--disabled" aria-disabled="true" download="offline-speech.wav"><span>Save WAV</span></a>
       </div>
+      <p id="voice-preview-status" class="muted" role="status" aria-live="polite"></p>
       <p id="audio-cache-info" class="muted"></p>
       <div class="btn-row"><button id="clear-audio-cache" class="chamfer btn btn--muted btn--disabled" type="button" disabled><span>Clear audio cache · free RAM</span></button></div>
       <audio id="audio" hidden></audio>

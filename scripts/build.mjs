@@ -11,6 +11,7 @@ import { MODEL_INTEGRITY } from "../src/model-integrity.mjs";
 import { checkSourceInputs, pageTitle, writeSourceArchives } from "./source.mjs";
 import { prnuiCss } from "./prnui.mjs";
 import { verifyFile } from "./files.mjs";
+import { embedVoicePreviews } from "./voice-previews.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -41,7 +42,7 @@ export function inlineApp(root = ROOT) {
   let app = fs.readFileSync(path.join(root, "src", "app.js"), "utf8");
   app = replaceOnce(app, "const MODEL_ID = __MODEL_ID__;", `const MODEL_ID = ${JSON.stringify(MODEL_ID)};`);
   app = replaceOnce(app, "const VOICES = __VOICES__;", `const VOICES = ${JSON.stringify(VOICES)};`);
-  const helpers = fs.readFileSync(path.join(root, "src", "audio.mjs"), "utf8").replace(/^export /gm, "");
+  const helpers = embedVoicePreviews(fs.readFileSync(path.join(root, "src", "audio.mjs"), "utf8"),root).replace(/^export /gm, "");
   app = replaceOnce(app, "/*AUDIO_HELPERS*/", helpers);
   const unpack = fs.readFileSync(path.join(root, "src", "unpack.mjs"), "utf8").replace(/^export /gm, "");
   app = replaceOnce(app, "/*UNPACK_HELPERS*/", unpack);

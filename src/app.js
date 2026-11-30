@@ -25,6 +25,7 @@
   /*AUDIO_HELPERS*/
   setupTheme();
   setupSpeechForm();
+  const voicePreview=setupVoicePreview();
 
   const engines = createEngineRegistry();
   let engine;
@@ -85,9 +86,10 @@
   renderSpeechCache(speechCache);
   let busy = false;
   let cancelled = false;
-  async function speak(preview = false) {
+  async function speak() {
     if (busy) return;
-    const text = preview ? VOICE_PREVIEW_TEXT : $("text").value;
+    voicePreview.stop();
+    const text = $("text").value;
     const voiceIds = new Set(engine.voices);
     const problem = speechInputError(text, voiceIds);
     if (problem) return setStatus(problem);
@@ -108,7 +110,6 @@
     setControlEnabled("clear-audio-cache", false);
     cancelled = false;
     setControlEnabled("speak", false);
-    setControlEnabled("test-voice", false);
     setControlEnabled("voice", false);
     setControlEnabled("cancel", true);
     const started = performance.now();
@@ -133,7 +134,6 @@
       busy = false;
       renderSpeechCache(speechCache);
       setControlEnabled("speak", true);
-      setControlEnabled("test-voice", true);
       setControlEnabled("voice", true);
       setControlEnabled("cancel", !$("audio").paused);
     }
@@ -162,7 +162,6 @@
     setStatus("Audio cache cleared. The model remains loaded.");
   });
   $("speak").addEventListener("click", () => speak());
-  $("test-voice").addEventListener("click", () => speak(true));
   $("text").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
       e.preventDefault();
@@ -170,6 +169,5 @@
     }
   });
   setControlEnabled("speak", true);
-  setControlEnabled("test-voice", true);
   setStatus("Ready. Click Speak, or press Ctrl/Cmd+Enter.");
 })();
