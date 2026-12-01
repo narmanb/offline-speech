@@ -32,8 +32,17 @@ final class ChatterboxTokenizer {
 
     long[] encode(String text) {
         List<String> symbols = new ArrayList<>();
-        text.replaceAll("(?U)[\\s\\x{FEFF}]+", " ").codePoints()
-            .forEach(cp -> symbols.add(new String(Character.toChars(cp))));
+        // Match the browser tokenizer's ECMAScript whitespace without relying
+        // on regex flags that differ between Android ICU and desktop Java.
+        boolean previousWasSpace = false;
+        for (int offset = 0; offset < text.length();) {
+            int cp = text.codePointAt(offset);
+            offset += Character.charCount(cp);
+            boolean space = Character.isSpaceChar(cp) || (cp >= 0x09 && cp <= 0x0D) || cp == 0xFEFF;
+            if (!space) symbols.add(new String(Character.toChars(cp)));
+            else if (!previousWasSpace) symbols.add(" ");
+            previousWasSpace = space;
+        }
         while (true) {
             int bestRank = Integer.MAX_VALUE;
             int bestIndex = -1;

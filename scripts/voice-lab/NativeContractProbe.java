@@ -17,6 +17,10 @@ final class NativeContractProbe {
             new long[]{6563,255,296,62,2,67,59,2,54,2,92,18,9,0,6561,6561});
         assert Arrays.equals(tokenizer.encode("where\tis it?"),
             new long[]{6563,255,72,138,2,54,2,60,13,0,6561,6561});
+        assert Arrays.equals(tokenizer.encode("a\t\n\u00a0\u2003\u2028\u2029\uFEFFb"),
+            new long[]{6563,255,14,2,15,0,6561,6561}) : "Browser whitespace should collapse to one space";
+        assert Arrays.equals(tokenizer.encode("a\u0085b"),
+            new long[]{6563,255,14,1,15,0,6561,6561}) : "U+0085 should remain a token like in the browser";
 
         Path work=Path.of(args[1]);
         byte[] data="verified model unit fixture".getBytes(StandardCharsets.UTF_8);

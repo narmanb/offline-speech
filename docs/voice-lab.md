@@ -1,15 +1,17 @@
-# Voice Lab 0.6.0 development release
+# Voice Lab Android 0.6.1 and standalone HTML development release
 
 The Android APK and standalone HTML use the same script editor, profile and dictionary formats, recording history, and waveform renderer. The Android app runs the four Original Chatterbox ONNX graphs using the ARM64 ONNX Runtime CPU provider. The standalone HTML keeps the browser WASM and mixed WebGPU/WASM choices. Every app uses the Original model with a quantized language-model graph and full-precision encoder, embeddings and decoder.
 
 ## Android installation and Galaxy S25 Plus test
+
+Android 0.6.1 fixes an ICU whitespace-regex error that stopped Chatterbox before its first language-model pass. The new dev APK appears as **Voice Lab (Debug)** and installs alongside the original 0.6.0 app. Leave 0.6.0 installed to keep its model files, profiles and recordings. To reuse the model, use **Export model files** in 0.6.0 and **Import verified model files** in 0.6.1. The model can also be downloaded from the new app.
 
 1. Install the ARM64 debug APK on Android 13 or later with an updated Android System WebView. Debug signing is for development installations. Keep any previous Voice Lab file and export browser scripts, profiles, dictionaries and WAVs before moving editions.
 2. In Voice Lab, choose **Native Android CPU**. Start with two threads. Select **Download / load model**, or use **Import verified model files** and select the 13 pinned CPU files. The model needs about 1.55 GB, plus room for a staged file during an explicit replacement. Installation status and the four session timings appear separately.
 3. Enable airplane mode after the model has loaded. Generate ten short lines with **Reload inference engine before each subsequent generation** disabled. Record the first and later elapsed times, language-model pass counts and voice cache hits.
 4. Import two authorized 5–30-second clips, trim and preview them, and switch A → B → A. Save styles in one profile and try the same script with alternate references. Try the script below, select a segment, regenerate it, and play the previous WAV from history.
 5. Cancel a long request and reload the saved model with airplane mode still on. Verify that history survived and that prior WAVs still export. Repeat once after closing and opening the app. Use Android's document picker to export a model file, profile, script, dictionary and WAV. Import them into the other edition where supported.
-6. For phone measurements, repeat the same line at 1, 2, 4, 6 and 8 threads after each explicit unload. Save the diagnostic log and note the device temperature and Android/WebView versions. Record peak app memory with `adb shell dumpsys meminfo lab.voice` if available. Run the standalone browser WebGPU option independently and note which backend was selected.
+6. For phone measurements, repeat the same line at 1, 2, 4, 6 and 8 threads after each explicit unload. Save the diagnostic log and note the device temperature and Android/WebView versions. Record peak app memory with `adb shell dumpsys meminfo lab.voice.debug` if available. Run the standalone browser WebGPU option independently and note which backend was selected.
 
 ```text
 The bear [pitch+2] ate my food! I learned how to swim today [pitch-6] but I can't find the pool, [speed=80%][pause=500ms] where is it?
