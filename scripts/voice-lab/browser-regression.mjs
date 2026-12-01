@@ -91,7 +91,7 @@ try{
    onmessage:null,
    postMessage(value){
     const m=JSON.parse(value),{id}=m;
-    window.observeBridge({method:m.method,key:m.key,hasAudio:!!m.audio,cancelDownload:m.cancelDownload});
+    window.observeBridge({method:m.method,key:m.key,hasAudio:!!m.audio,cancelDownload:m.cancelDownload,download:m.download,reattach:m.reattach});
     const respond=(type,data)=>this.onmessage({data:JSON.stringify({id,type,data})});
     setTimeout(()=>{
      switch(m.method){
@@ -142,7 +142,10 @@ try{
  assert.equal(messages.findLast(m=>m.method==='unload').cancelDownload,true,'Stop should explicitly cancel the model download');
  await native.goto(url+'?reattach');
  await native.waitForFunction(()=>phase==='ready',{timeout:4000});
+ const reattachedLoad=messages.findLast(m=>m.method==='load');
  assert.equal(messages.filter(m=>m.method==='load').length,2,'A recreated page should rejoin the running download automatically');
+ assert.equal(reattachedLoad.reattach,true);
+ assert.equal(reattachedLoad.download,false,'Reattachment must not start another download');
  await native.evaluate(()=>cleanup('Worker restarted.'));
  await native.waitForFunction(()=>phase==='idle');
  assert.equal(messages.findLast(m=>m.method==='unload').cancelDownload,false,'Worker cleanup must leave the background download running');

@@ -42,7 +42,9 @@ public final class ModelDownloadService extends Service {
         ModelInstallJob next=new ModelInstallJob();
         current=next;
         try {
-            context.startForegroundService(new Intent(context,ModelDownloadService.class).setAction(START));
+            Intent intent=new Intent(context,ModelDownloadService.class).setAction(START);
+            if(context.startForegroundService(intent)==null)
+                throw new IllegalStateException("Android did not start the download service. Retry with Voice Lab open.");
         } catch(RuntimeException error) {
             current=previous;
             next.fail(error);
@@ -50,9 +52,14 @@ public final class ModelDownloadService extends Service {
         return next;
     }
 
-    static boolean active() {
+    static ModelInstallJob runningDownload() {
         ModelInstallJob job=current;
-        return job!=null && job.canJoin();
+        return job!=null && job.canJoin() ? job : null;
+    }
+
+    static boolean busy() {
+        ModelInstallJob job=current;
+        return job!=null && job.active();
     }
 
     static void cancelCurrent() {

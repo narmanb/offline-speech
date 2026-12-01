@@ -173,7 +173,7 @@ async function refreshModelCache(){
    $('cache-state').textContent=status.present+' / '+status.required+' pinned CPU files installed';
    $('cache-size').textContent=displayBytes(status.installed)+' of '+displayBytes(status.total)+(status.partial?' · '+displayBytes(status.partial)+' staged':'');
    $('storage').textContent=displayBytes(status.free)+' available on device';
-   if(status.downloading&&phase==='idle'&&!cacheBusy){cachedComplete=false;startLoad(false);}
+   if(status.downloading&&phase==='idle'&&!cacheBusy)startLoad(false,true);
   }catch(error){
    if(scan!==scanNumber)return;
    $('cache-state').textContent=error.message;
@@ -388,7 +388,7 @@ async function prepareModelFiles(id,signal){
  for(const key of files){check();const cacheName=entries.get(key);if(!cacheName)throw Error('Missing required model file: '+key);const response=await(await caches.open(cacheName)).match(modelURL(key));if(!response||response.status!==200)throw Error('Cached file disappeared: '+key);await response.body?.cancel().catch(()=>{});}
  check();cachedComplete=true;preflightEntries=[...entries];$('overall-progress').value=100;updateDownloadMonitor();
 }
-async function startLoad(fromDevice){
+async function startLoad(fromDevice,reattach=false){
  if(phase!=='idle'||cacheBusy||manualBusy)return;
  if(fromDevice&&!requiredFiles().every(k=>manualFiles.has(k)))return;
  manualMode=fromDevice;transferFiles.clear();transferReadFiles.clear();transferReadBytes=0;rateBaseline=0;rateTime=performance.now();transferFile="";transferLoaded=0;transferTotal=0;transferSpeed=0;transferTime=performance.now();lastActivity=transferTime;transferStage='1 / 3 · Preparing files';initStage=false;preflightEntries=[];
@@ -446,7 +446,7 @@ const id=++serial;resetLoadDiag();phaseSet('loading');$('status').textContent=na
   }
  }catch(e){logDiag('MESSAGE HANDLER ERROR | '+(e.stack||e.message));const msg='App response handling failed: '+e.message;cleanup(msg);$('result-status').textContent=msg+' Reload saved model to retry.';}
  };
- worker.postMessage({type:'load',download:!cachedComplete,device:$('device').value,threads:Number($('native-threads').value),manual:fromDevice,files:fromDevice?[...manualFiles]:[],entries:preflightEntries});
+ worker.postMessage({type:'load',download:!cachedComplete&&!reattach,reattach,device:$('device').value,threads:Number($('native-threads').value),manual:fromDevice,files:fromDevice?[...manualFiles]:[],entries:preflightEntries});
 }
 
 const historyRows=new Map();let historyDB=null,historyFallback=false,selectedRecording=null,historyQueue=Promise.resolve(),playSerial=0;

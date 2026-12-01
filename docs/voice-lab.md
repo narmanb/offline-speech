@@ -4,7 +4,7 @@ The Android APK and standalone HTML use the same script editor, profile and dict
 
 ## Android installation and Galaxy S25 Plus test
 
-Android 0.6.2 runs the model download in a foreground service. Switch apps or enter windowed mode during a download, then return and check that the installed or staged bytes have increased. Android can show a download notification when notifications are allowed. **Stop** cancels the transfer and keeps staged bytes for the next attempt. If Android stops the entire app, reopen Voice Lab and choose **Download / load model** to resume.
+Android 0.6.2 runs the model download in a foreground service. Switch apps or enter windowed mode during a download, then return and check that the installed or staged bytes have increased. To show download notifications, enable them under Android Settings → Apps → Voice Lab (Debug) → Notifications. **Stop** cancels the transfer and keeps staged bytes for the next attempt. If Android stops the entire app, reopen Voice Lab and choose **Download / load model** to resume.
 
 The GitHub debug builds use temporary signing keys. Android requires the same signer for an in-place update of **Voice Lab (Debug)**. Export anything you need from 0.6.1 before replacing it. A repeatable in-place release requires a persistent signing key.
 

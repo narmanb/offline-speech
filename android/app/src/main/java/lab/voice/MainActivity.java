@@ -126,6 +126,7 @@ public final class MainActivity extends Activity {
                 engineThread.execute(()->{closeEngine(); reply.done(null);});
             }
             case "import" -> {
+                requireModelFilesIdle();
                 if(pendingImport!=null) throw new IllegalStateException("A model selection is open");
                 Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
                     .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
@@ -133,6 +134,7 @@ public final class MainActivity extends Activity {
                 pendingImport=reply;
             }
             case "export-model" -> {
+                requireModelFilesIdle();
                 if(pendingSave!=null) throw new IllegalStateException("A save dialog is open");
                 String key=request.getString("file");
                 if(!key.matches("(onnx/)?[a-zA-Z0-9_.-]{1,100}") || key.contains(".."))
@@ -169,10 +171,14 @@ public final class MainActivity extends Activity {
             }
             case "inventory","load","delete","prepare","speak" -> {
                 var job=token;
-                ModelInstallJob download=method.equals("load") && request.optBoolean("download")
-                    ? ModelDownloadService.download(this) : null;
+                ModelInstallJob download=null;
+                if(method.equals("load")) {
+                    if(request.optBoolean("reattach")) download=ModelDownloadService.runningDownload();
+                    else if(request.optBoolean("download")) download=ModelDownloadService.download(this);
+                }
+                ModelInstallJob attached=download;
                 engineThread.execute(()->{
-                    try { job.check(); reply.done(execute(method,request,reply,job,download)); }
+                    try { job.check(); reply.done(execute(method,request,reply,job,attached)); }
                     catch(Exception error) { reply.fail(error); }
                     catch(OutOfMemoryError error) { closeEngine(); reply.fail(new Exception("Native engine exceeded available memory",error),true); }
                 });
@@ -184,8 +190,9 @@ public final class MainActivity extends Activity {
     private JSONObject execute(String method,JSONObject request,Reply reply,NativeChatterbox.Cancellation job,
                                ModelInstallJob download) throws Exception {
         switch(method) {
-            case "inventory": return modelStore().inventory().put("downloading",ModelDownloadService.active());
+            case "inventory": return modelStore().inventory().put("downloading",ModelDownloadService.runningDownload()!=null);
             case "delete":
+                requireModelFilesIdle();
                 closeEngine();
                 modelStore().delete(job);
                 return modelStore().inventory();
@@ -231,6 +238,11 @@ public final class MainActivity extends Activity {
         float[] samples=new float[bytes.length/4];
         ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(samples);
         return samples;
+    }
+
+    private static void requireModelFilesIdle() {
+        if(ModelDownloadService.busy())
+            throw new IllegalStateException("Finish or stop the current download before changing model files.");
     }
 
     private NativeModelStore modelStore() throws Exception {
@@ -298,6 +310,7 @@ public final class MainActivity extends Activity {
             engineThread.execute(()->{
                 try {
                     if(selected.isEmpty()) { reply.done(modelStore().inventory()); return; }
+                    requireModelFilesIdle();
                     for(Uri uri:selected) {
                         job.check();
                         String name;
@@ -325,6 +338,7 @@ public final class MainActivity extends Activity {
                 var job=token;
                 engineThread.execute(()->{
                     try {
+                        requireModelFilesIdle();
                         try(OutputStream out=getContentResolver().openOutputStream(selected.get(0),"wt")) {
                             if(out==null) throw new IllegalArgumentException("Cannot open selected document");
                             modelStore().exportFile(modelKey,out,job);

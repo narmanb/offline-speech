@@ -42,7 +42,7 @@ self.onmessage=async({data})=>{
  try{
  if(data.type==='load'&&data.device==='android-cpu'){
    native=true;
-   const status=await callNative('load',{download:data.download,threads:data.threads},(type,detail)=>send('native-'+type,detail));
+   const status=await callNative('load',{download:data.download,reattach:data.reattach,threads:data.threads},(type,detail)=>send('native-'+type,detail));
    send('worker-diagnostic',{text:'ONNX Runtime 1.23.2 · native Android CPU · '+data.threads+' threads'+(status.processPssKiB>0?' · app PSS '+status.processPssKiB+' KiB at load':'')});
    send('ready');
  }else if(data.type==='load'){
