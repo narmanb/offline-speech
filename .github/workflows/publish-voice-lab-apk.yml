@@ -1,4 +1,4 @@
-name: Publish the Voice Lab v0.6.1 debug APK
+name: Publish the Voice Lab v0.6.2 debug APK
 on:
   push:
     branches: [voice-lab-apk-publish]
@@ -12,18 +12,18 @@ jobs:
     timeout-minutes: 10
     env:
       GH_REPO: narmanb/offline-speech
-      TAG: android-voice-lab-v0.6.1-debug
-      SOURCE_COMMIT: 91db2f8c8264ae601d878f084a503f890b1ecbb6
-      APK: VoiceLab-v0.6.1-arm64-debug.apk
+      TAG: android-voice-lab-v0.6.2-debug
+      SOURCE_COMMIT: 4371dd36a6d1aea96b23b311d1c8bf69a89aa64c
+      APK: VoiceLab-v0.6.2-arm64-debug.apk
     steps:
       - name: Wait for the verified Voice Lab build
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run watch 46594766476 --interval 10 --exit-status
+        run: gh run watch 46599248015 --interval 10 --exit-status
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          name: voice-lab-v0.6.1
-          run-id: 46594766476
+          name: voice-lab-v0.6.2
+          run-id: 46599248015
           github-token: ${{ github.token }}
       - name: Verify and publish the APK
         env:
@@ -33,11 +33,11 @@ jobs:
           hash="$(sha256sum "$APK" | cut -d ' ' -f1)"
           test "$(gh release view "$TAG" --json isDraft,targetCommitish --jq '[.isDraft,.targetCommitish] | @tsv')" = "$(printf 'true\t%s' "$SOURCE_COMMIT")"
           {
-            printf 'Fixes the Android whitespace-regex error that stopped speech generation before the first model pass. This ARM64 APK for Android 13 or later installs alongside v0.6.0 as Voice Lab (Debug). Keep v0.6.0 installed to retain its saved data. Export and import verified model files or load the model from the new app. Galaxy S25 Plus validation of this build is pending.\n\n'
+            printf 'Model downloads now use an Android foreground service, and the UI reconnects after screen recreation. Interrupted downloads retain staged files. Galaxy S25 Plus verification is pending.\n\nThe GitHub v0.6.1 APK was signed with a different debug key. Export any files you want to keep before a fresh installation. You can keep using v0.6.1 and finish its download on screen.\n\n'
             printf 'APK SHA-256 `%s`\n\n' "$hash"
             printf '[Build and device guide](https://github.com/%s/blob/%s/docs/voice-lab.md)\n' "$GH_REPO" "$SOURCE_COMMIT"
           } > "$RUNNER_TEMP/voice-lab-release-notes.md"
           gh release upload "$TAG" "$APK"
-          digest="$(gh api "repos/$GH_REPO/releases/464389577/assets" --jq '.[] | select(.name=="VoiceLab-v0.6.1-arm64-debug.apk") | .digest')"
+          digest="$(gh api "repos/$GH_REPO/releases/464415923/assets" --jq '.[] | select(.name=="VoiceLab-v0.6.2-arm64-debug.apk") | .digest')"
           test "$digest" = "sha256:$hash"
           gh release edit "$TAG" --notes-file "$RUNNER_TEMP/voice-lab-release-notes.md" --draft=false --prerelease --latest=false
