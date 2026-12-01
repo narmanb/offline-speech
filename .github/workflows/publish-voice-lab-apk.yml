@@ -1,0 +1,39 @@
+name: Publish the Voice Lab v0.6.0 debug APK
+on:
+  push:
+    branches: [voice-lab-apk-publish]
+    paths: [.github/workflows/publish-voice-lab-apk.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_REPO: narmanb/offline-speech
+      TAG: android-voice-lab-v0.6.0-debug
+      SOURCE_COMMIT: 913d9dec7b3bb84e25e63984e4008694a68df652
+      APK: VoiceLab-v0.6.0-arm64-debug.apk
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: voice-lab-v0.6.0
+          run-id: 46591045494
+          github-token: ${{ github.token }}
+      - name: Verify and publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS.txt
+          hash="$(sha256sum "$APK" | cut -d ' ' -f1)"
+          test "$(gh release view "$TAG" --json isDraft,targetCommitish --jq '[.isDraft,.targetCommitish] | @tsv')" = "$(printf 'true\t%s' "$SOURCE_COMMIT")"
+          {
+            printf 'Installable, debug-signed ARM64 APK for Android 13 or later. This development build uses native CPU inference. The model is installed separately on first use. Galaxy S25 Plus validation is pending.\n\n'
+            printf 'APK SHA-256 `%s`\n\n' "$hash"
+            printf '[Build and device guide](https://github.com/%s/blob/%s/docs/voice-lab.md)\n' "$GH_REPO" "$SOURCE_COMMIT"
+          } > "$RUNNER_TEMP/voice-lab-release-notes.md"
+          gh release upload "$TAG" "$APK"
+          digest="$(gh api "repos/$GH_REPO/releases/464378523/assets" --jq '.[] | select(.name=="VoiceLab-v0.6.0-arm64-debug.apk") | .digest')"
+          test "$digest" = "sha256:$hash"
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/voice-lab-release-notes.md" --draft=false --prerelease --latest=false
