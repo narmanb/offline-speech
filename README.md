@@ -261,3 +261,12 @@ The Chatterbox browser trial now shows memory state separately from persistent-c
 ### Download diagnostics and verified manual models
 
 The browser trial embeds a manifest of exact sizes and SHA-256 hashes from the pinned model revision. Manual import accepts only those files, checks them incrementally, and can either hold the selected File objects for a direct local load or save verified files into the standard cache. Manual files remain on disk; forgetting them does not delete those originals. The download monitor reports total known model bytes, file-level progress, recent transfer rate and time since the last progress event. Retry terminates the current worker and preserves completed cache entries; partial files may restart. The monitor cannot know whether an unresponsive runtime is allocating RAM or stalled. Browser storage support remains platform-dependent. The approved model is an experimental engine; named emotion and scripting compatibility remain prerequisites for a supported release.
+
+## Voice Lab native Android and expressive speech
+
+The standalone Original Chatterbox HTML and ARM64 Android CPU development build
+share the same application UI, profile formats, script compiler and waveform
+renderer. See the [Voice Lab build and device guide](docs/voice-lab.md) for the
+APK, model transfer, experimental offline desktop emotions and Galaxy S25 Plus
+validation. The [development status](DEVELOPMENT_STATUS.md) records the measured
+results and open hardware checks.
