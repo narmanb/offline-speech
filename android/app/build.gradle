@@ -1,0 +1,44 @@
+plugins {
+    id 'com.android.application'
+}
+android {
+    namespace 'lab.voice'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'lab.voice'
+        minSdk 33
+        targetSdk 35
+        versionCode 600
+        versionName '0.6.0'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/voiceLab'))
+    packaging.resources.excludes += ['META-INF/DEPENDENCIES']
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.23.2'
+}
+
+def repoRoot = rootDir.parentFile
+def bundle = tasks.register('bundleVoiceLab', Exec) {
+    workingDir repoRoot
+    commandLine 'node', 'scripts/build-chatterbox-browser.mjs'
+    inputs.files(fileTree(new File(repoRoot, 'src/voice-lab')), new File(repoRoot, 'src/chatterbox-browser.html'),
+        fileTree(new File(repoRoot, 'assets/voice-lab')), new File(repoRoot, 'scripts/build-chatterbox-browser.mjs'),
+        new File(repoRoot, 'package-lock.json'))
+    outputs.file(new File(repoRoot, 'dist/VoiceLab-Chatterbox-browser-test.html'))
+}
+def copyBundle = tasks.register('copyVoiceLabAssets', Copy) {
+    dependsOn bundle
+    from(new File(repoRoot, 'dist/VoiceLab-Chatterbox-browser-test.html')) { rename { 'index.html' } }
+    from(new File(repoRoot, 'assets/voice-lab/chatterbox-manifest.json'))
+    into(layout.buildDirectory.dir('generated/voiceLab'))
+}
+tasks.named('preBuild') { dependsOn copyBundle }
