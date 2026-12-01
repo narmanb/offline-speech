@@ -51,7 +51,19 @@ jobs:
           JS
       - run: node scripts/voice-lab/browser-regression.mjs
       - name: Install pinned Android platform and build tools
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        run: |
+          sdk="$RUNNER_TEMP/voice-lab-android-sdk"
+          archive="$RUNNER_TEMP/voice-lab-android-commandline.zip"
+          curl --fail --location --retry 3 'https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip' --output "$archive"
+          echo "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  $archive" | sha256sum --check
+          mkdir -p "$sdk/cmdline-tools"
+          unzip -q "$archive" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/19.0"
+          sdkmanager="$sdk/cmdline-tools/19.0/bin/sdkmanager"
+          (yes || true) | "$sdkmanager" --sdk_root="$sdk" --licenses > /dev/null
+          "$sdkmanager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0'
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
       - run: android/gradlew -p android --no-daemon assembleDebug
       - name: Verify and prepare release files
         run: |
