@@ -15,4 +15,12 @@ const manifest=JSON.parse(await fs.readFile("assets/voice-lab/chatterbox-manifes
 const hasher=await fs.readFile("node_modules/hash-wasm/dist/sha256.umd.min.js","utf8");
 const license=await fs.readFile("node_modules/hash-wasm/LICENSE","utf8");
 if(!hasher.includes("createSHA256")||/<\/script/i.test(hasher))throw Error("Unexpected checksum verifier");
-await fs.writeFile("dist/VoiceLab-Chatterbox-browser-test.html",template.replace("__SAMPLES_JSON__",()=>JSON.stringify(samples)).replace("__MODEL_MANIFEST__",()=>JSON.stringify(manifest)).replace("__HASH_WASM__",()=> "/* hash-wasm 4.12.0 license:\n"+license.replaceAll("*/","* /")+"\n*/\n"+hasher));
+const core=(await fs.readFile("src/voice-lab/core.mjs","utf8")).replace(/^export /gm,"");
+const worker=core+(await fs.readFile("src/voice-lab/worker.js","utf8"));
+if(/<\/script/i.test(worker))throw Error("Unexpected closing script tag in Voice Lab source");
+await fs.writeFile("dist/VoiceLab-Chatterbox-browser-test.html",template
+ .replace("__SAMPLES_JSON__",()=>JSON.stringify(samples))
+ .replace("__MODEL_MANIFEST__",()=>JSON.stringify(manifest))
+ .replace("__HASH_WASM__",()=> "/* hash-wasm 4.12.0 license:\n"+license.replaceAll("*/","* /")+"\n*/\n"+hasher)
+ .replace("__VOICE_CORE__",()=>core)
+ .replace("__VOICE_WORKER__",()=>JSON.stringify(worker)));

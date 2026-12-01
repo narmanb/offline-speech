@@ -21,6 +21,7 @@
 <script>__HASH_WASM__</script>
 <script>
 'use strict';
+__VOICE_CORE__
 const samples=__SAMPLES_JSON__;
 const manifest=__MODEL_MANIFEST__;
 const $=id=>document.getElementById(id);
@@ -212,106 +213,7 @@ $('device').addEventListener('change',()=>{updateFileList();refreshModelCache();
 window.addEventListener('focus',()=>{if(phase==='idle'||phase==='ready')refreshModelCache();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&(phase==='idle'||phase==='ready'))refreshModelCache();});
 updateFileList();refreshModelCache();
-const WORKER_CODE=String.raw`
-let model,processor,speaker,Tensor,busy=false,workerPhase='idle',speakerKey=null,latestParts=null,latestPlanId=null,operation='idle';
-// Waveform postprocessing; pitch and speed are independent approximate WSOLA operations.
-function linearResample(a,n){n=Math.max(1,Math.round(n));if(n===a.length)return a;const out=new Float32Array(n),ratio=(a.length-1)/Math.max(1,n-1);for(let i=0;i<n;i++){const x=i*ratio,j=Math.floor(x);out[i]=a[j]+((a[Math.min(j+1,a.length-1)]||0)-a[j])*(x-j);}return out;}
-function stretchAudio(a,factor){if(Math.abs(factor-1)<.005)return a;const n=Math.max(1,Math.round(a.length*factor));if(a.length<960||n<960)return linearResample(a,n);const frame=960,overlap=480,hop=480,search=144;const out=new Float32Array(n);out.set(a.subarray(0,Math.min(frame,n)));for(let pos=hop;pos<n;pos+=hop){const target=Math.min(Math.max(0,Math.round(pos/factor)),Math.max(0,a.length-frame));let best=target,score=-Infinity;for(let cand=Math.max(0,target-search);cand<=Math.min(a.length-frame,target+search);cand+=8){let xy=0,xx=1e-9,yy=1e-9;for(let j=0;j<overlap&&pos+j<n;j+=8){const x=out[pos+j],y=a[cand+j];xy+=x*y;xx+=x*x;yy+=y*y;}const r=xy/Math.sqrt(xx*yy);if(r>score){score=r;best=cand;}}for(let j=0;j<frame&&pos+j<n;j++){const x=a[Math.min(best+j,a.length-1)];if(j<overlap){const w=j/overlap;out[pos+j]=out[pos+j]*(1-w)+x*w;}else out[pos+j]=x;}}return out;}
-function processSpeech(a,p){if((p.pitch||0)===0&&(p.speed||100)===100&&(p.volume??100)===100)return a;const ratio=Math.pow(2,(p.pitch||0)/12),speed=(p.speed||100)/100;let out=a;if(Math.abs(ratio-1)>.005)out=linearResample(out,out.length/ratio);out=stretchAudio(out,ratio/speed);const gain=(p.volume??100)/100;const fade=Math.min(120,Math.floor(out.length/2));for(let i=0;i<out.length;i++){const edge=fade?Math.min(1,i/fade,(out.length-1-i)/fade):1;out[i]=Math.max(-1,Math.min(1,out[i]*gain*edge));}return out;}
-
-const send=(type,extra={})=>self.postMessage({type,...extra});
-const event=(event,extra={})=>send('gen-event',{event,...extra});
-setInterval(()=>{const mem=performance.memory;send('heartbeat',{phase:workerPhase,heap:mem?.usedJSHeapSize??null});},3000);
-function instrumentSessions(m){
- const sessions=m.sessions;const hooked=[];if(!sessions)return hooked;
- for(const name of ['embed_tokens','speech_encoder','language_model','conditional_decoder']){
-  const session=sessions[name];if(!session||typeof session.run!=='function')continue;
-  const original=session.run;try{session.run=async function(...args){const t=performance.now();event('session-start',{name});try{const out=await original.apply(this,args);event('session-done',{name,ms:performance.now()-t});return out;}catch(e){send('worker-diagnostic',{text:name+' inference failed: '+(e?.message||String(e))});throw e;}};if(session.run!==original)hooked.push(name);}catch(e){send('worker-diagnostic',{text:'Could not attach session diagnostics: '+name});}
- }return hooked;
-}
-const MODEL='onnx-community/chatterbox-ONNX', REV='3cab09af388d3f02bba43443fce88c1f4525ac43';
-const RUNTIME='https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.0';
-self.onmessage=async({data})=>{
- if(busy){send('error',{stage:data.type,jobId:data.jobId,message:'Worker rejected request: still busy'});return;}busy=true;workerPhase=data.type;operation=data.type;send('heartbeat',{phase:workerPhase,heap:null});if(data.type==='generate')send('accepted',{jobId:data.jobId});
- try{
- if(data.type==='load'){
-   self.postMessage({type:'status',text:'Loading the browser runtime…'});
-   const lib=await import(RUNTIME);const {ChatterboxModel,AutoProcessor,env}=lib;Tensor=lib.Tensor;send('worker-diagnostic',{text:'Runtime 4.3.0 imported; secureContext='+self.isSecureContext+'; crossOriginIsolated='+self.crossOriginIsolated});
-   if(!ChatterboxModel||!AutoProcessor||!Tensor)throw Error('Browser runtime has no Chatterbox implementation.');
-   // Transformers.js requires at least one model source to be enabled, even with a custom cache.
-   // Map its local source to a virtual path that is backed only by our prepared files.
-   env.allowLocalModels=true;env.allowRemoteModels=false;
-   const localRoot='https://voice-lab.invalid/models/';
-   env.localModelPath=localRoot;
-   if(env.backends?.onnx?.wasm){env.backends.onnx.wasm.numThreads=1;env.backends.onnx.wasm.proxy=false;}
-   const localPrefix=localRoot+MODEL+'/';
-   const remotePrefix='https://huggingface.co/'+MODEL+'/resolve/'+REV+'/';
-   const files=new Map(data.files||[]),cacheNames=new Map(data.entries||[]);
-   function localKey(input){
-    const u=typeof input==='string'?input:input instanceof URL?input.href:input?.url;
-    if(typeof u!=='string')return null;
-    const prefix=u.startsWith(localPrefix)?localPrefix:u.startsWith(remotePrefix)?remotePrefix:null;
-    if(!prefix)return null;
-    return decodeURIComponent(u.slice(prefix.length).split('?')[0].split('#')[0]);
-   }
-   async function readLocal(input){
-    const key=localKey(input);if(!key)return undefined;
-    if(data.manual){const file=files.get(key);return file?new Response(file,{headers:{'Content-Type':'application/octet-stream','Content-Length':String(file.size)}}):undefined;}
-    const cacheName=cacheNames.get(key);if(!cacheName)return undefined;
-    return (await caches.open(cacheName)).match(remotePrefix+key);
-   }
-   env.useBrowserCache=false;env.useCustomCache=true;
-   env.customCache={match:readLocal,async put(){}};
-   // If the library falls back to fetching its virtual local path, resolve it in memory.
-   // Missing optional files return a local 404. No model file is requested over the network.
-   const realFetch=self.fetch.bind(self);
-   self.fetch=async(input,options)=>{
-    const url=typeof input==='string'?input:input instanceof URL?input.href:input?.url;
-    if(typeof url==='string'&&(url.startsWith(localRoot)||url.startsWith('https://huggingface.co/'+MODEL+'/'))){
-     return await readLocal(input)||new Response(null,{status:404,statusText:'Model file not present in prepared local files'});
-    }
-    return realFetch(input,options);
-   };
-   if(data.device==='webgpu'){send('worker-diagnostic',{text:'Requesting WebGPU adapter'});const adapter=await self.navigator.gpu?.requestAdapter();if(!adapter)throw Error('WebGPU is unavailable. Try CPU / WASM.');const info=adapter.info;send('worker-diagnostic',{text:'WebGPU adapter available; vendor='+(info?.vendor||'not exposed')+'; architecture='+(info?.architecture||'not exposed')+'; shader-f16='+adapter.features.has('shader-f16')+'; maxBufferSize='+adapter.limits.maxBufferSize});}
-   const dtype={embed_tokens:'fp32',speech_encoder:'fp32',language_model:data.device==='webgpu'?'q4f16':'q4',conditional_decoder:'fp32'};
-   const options={revision:REV,local_files_only:true,progress_callback:p=>self.postMessage({type:'progress',file:p.file||p.name||'',status:p.status,progress:p.progress,loaded:p.loaded,total:p.total})};
-   self.postMessage({type:'stage',stage:'processor'});
-   processor=await AutoProcessor.from_pretrained(MODEL,options);send('worker-diagnostic',{text:'Text processor ready'});
-   self.postMessage({type:'stage',stage:'sessions'});
-   model=await ChatterboxModel.from_pretrained(MODEL,{...options,device:data.device,dtype});
-   env.allowRemoteModels=false;
-   const hooked=instrumentSessions(model);send('session-hooks',{hooked});
-   self.postMessage({type:'ready'});
- }else if(data.type==='generate'){
-   if(!model)throw Error('Model is not loaded');
-   const refs=new Map(data.refs||[]),plan=data.plan;
-   if(!Array.isArray(plan)||!plan.length)throw Error('Missing generation plan');
-   const regenerating=Number.isInteger(data.regenIndex);
-   if(regenerating&&(!latestParts||latestPlanId!==data.planId||latestParts.length!==plan.length))throw Error('Original segment cache is unavailable; generate the full passage again.');
-   const parts=regenerating?latestParts.slice():new Array(plan.length);
-   for(let i=0;i<plan.length;i++){
-    if(regenerating&&i!==data.regenIndex)continue;
-    const p=plan[i];event('chunk',{index:i+1,total:plan.length});
-    if(p.kind==='pause'){parts[i]=new Float32Array(Math.round(p.ms*24));event('chunk-done',{index:i+1,total:plan.length});continue;}
-    if(!speaker||speakerKey!==p.refKey){operation='segment '+(i+1)+' voice encoding';event('voice-start');const t=performance.now();const audio=new Float32Array(refs.get(p.refKey));if(!audio.length)throw Error('Missing reference for segment '+(i+1));
-     // Match the v0.5.7 reference-encoding path. Do not explicitly dispose
-     // encoder inputs or outputs: the runtime may retain or own their buffers.
-     speaker=null;speakerKey=null;
-     send('worker-diagnostic',{text:'Segment '+(i+1)+' | encode_speech start; reference samples='+audio.length+'; duration='+(audio.length/24000).toFixed(3)+'s'});
-     try{speaker=await model.encode_speech(new Tensor('float32',audio,[1,audio.length]));speakerKey=p.refKey;}catch(e){send('worker-diagnostic',{text:'Segment '+(i+1)+' | encode_speech failed: '+(e.stack||e.message||String(e))});throw e;}
-     event('voice-done',{ms:performance.now()-t});
-    }else event('voice-done',{reused:true,ms:0});
-    operation='segment '+(i+1)+' text processing';const inputs=await processor._call(p.text);operation='segment '+(i+1)+' speech inference';event('generate-start');let result;
-    try{result=await model.generate({...inputs,...speaker,exaggeration:p.strength/100,max_new_tokens:256});const part=Float32Array.from(result.data);if(!part.length||!part.every(Number.isFinite)||!part.some(v=>Math.abs(v)>.001))throw Error('Invalid or silent speech in segment '+(i+1));operation='segment '+(i+1)+' audio effects';parts[i]=processSpeech(part,p);}
-    finally{if(typeof result?.dispose==='function'){try{result.dispose();}catch(e){send('worker-diagnostic',{text:'Output disposal warning: '+e.message});}}}
-    event('chunk-done',{index:i+1,total:plan.length});
-   }
-   operation='joining waveform';event('waveform');const gaps=plan.map((p,i)=>i>0&&p.kind==='speech'&&plan[i-1].kind==='speech'?1200:0);const length=parts.reduce((n,p,i)=>n+p.length+gaps[i],0);if(length>24000*1800)throw Error('Generated audio exceeds 30 minutes.');const audio=new Float32Array(length);let offset=0;for(let i=0;i<parts.length;i++){offset+=gaps[i];audio.set(parts[i],offset);offset+=parts[i].length;}
-   if(!audio.length||!audio.every(Number.isFinite))throw Error('The model returned invalid audio.');latestParts=parts;latestPlanId=data.planId;
-   self.postMessage({type:'audio',jobId:data.jobId,audio:audio.buffer},[audio.buffer]);
- }
- }catch(e){self.postMessage({type:'error',message:e?.message||String(e),stack:e?.stack||'',operation,stage:data.type,jobId:data.jobId});}finally{busy=false;workerPhase='idle';}
-};`;
+const WORKER_CODE=__VOICE_WORKER__;
 function stopDownloadMonitor(){if(downloadTimer!==null){clearInterval(downloadTimer);downloadTimer=null;}}
 function endTimer(){if(timer!==null){clearInterval(timer);timer=null;}if(ackTimer!==null){clearTimeout(ackTimer);ackTimer=null;}}
 function cleanup(msg){latestSegmentJob=null;pendingJob=null;activeJob=null;loadJobs=0;recovering=false;if(genActive)finishGen(msg,false);if(phase==='loading'){loadFinish=performance.now();loadNote(msg);}workerStarted=0;heartAt=0;serial++;if(prepAbort)prepAbort.abort();prepAbort=null;preparing=false;initStage=false;if(worker)worker.terminate();worker=null;voiceDirty=true;endTimer();stopDownloadMonitor();$('download-details').hidden=true;$('progress').hidden=true;$('status').textContent=msg;phaseSet('idle');}
@@ -431,7 +333,7 @@ const id=++serial;resetLoadDiag();phaseSet('loading');$('status').textContent='S
  worker.onerror=e=>{if(id===serial){const msg='Browser engine error: '+(e.message||'Worker could not start from this page origin.')+(e.lineno?' (line '+e.lineno+')':'');logDiag(msg);cleanup(msg);$('result-status').textContent=msg+' Reload saved model to retry.';}};
  worker.onmessage=({data:m})=>{if(id!==serial)return;try{
   if(m.type==='accepted'){if(activeJob?.id===m.jobId){endTimer();logDiag('GEN '+genNumber+' | worker accepted job '+m.jobId);genMark('accepted','Worker accepted generation request');}return;}
-  if((m.type==='audio'||(m.type==='error'&&m.stage==='generate'))&&(!activeJob||m.jobId!==activeJob.id)){logDiag('Ignored stale generation response');return;}
+  if(!generationMessageMatches(m,activeJob?.id)){logDiag('Ignored stale generation response');return;}
   if(m.type==='heartbeat'){heartAt=performance.now();workerMem=m.heap!==null&&m.heap!==undefined?'Worker JS heap estimate: '+displayBytes(m.heap)+'.':'';return;}if(m.type==='worker-diagnostic'){logDiag('RUNTIME | '+m.text);$('runtime-info').textContent=m.text;if(phase==='loading')loadMilestone=performance.now();}if(m.type==='session-hooks'){logDiag('RUNTIME | instrumented sessions: '+(m.hooked.join(', ')||'none'));$('runtime-info').textContent='Session inference hooks: '+(m.hooked.join(', ')||'not exposed; only stage timings available');}if(m.type==='gen-event')onGenEvent(m);if(m.type==='status'){(phase==='generating'?$('gen-stage'):$('status')).textContent=m.text;}
   if(m.type==='progress')handleProgress(m);
   if(m.type==='stage'){loadNote(m.stage==='processor'?'Initializing text processor':'Initializing ONNX sessions; runtime may initialize them concurrently');lastActivity=performance.now();transferStage=m.stage==='processor'?'3 / 3 · Preparing text processor':'3 / 3 · Loading ONNX sessions into RAM';updateDownloadMonitor();}
@@ -500,29 +402,6 @@ $('delete-voice').onclick=async()=>{if(referenceLocked())return;const m=voiceLib
 openVoiceLibrary();
 async function runGeneration(job){if(phase!=='ready')return;const id=serial;activeJob=job;loadJobs++;jobStart=job.requestedAt||performance.now();job.inferenceStart=performance.now();try{phaseSet('generating');beginGen();$('result-status').textContent='Generating locally. Previous recordings remain available.';try{samplePlayer.pause();generated.pause();$('reference-preview').pause();}catch(e){logDiag('PLAYER PAUSE WARNING | '+e.message);}const prepared=job.prepared||await prepareScriptJob(job);job.prepared=prepared;if(id!==serial)return;genMark('dispatch','Sending job '+job.id+' to worker');if(!worker)throw Error('Inference worker unavailable');ackTimer=setTimeout(()=>{if(id===serial&&activeJob?.id===job.id){const message='Worker did not acknowledge generation. Reload saved model and retry.';logDiag('GEN | '+message);cleanup(message);$('result-status').textContent=message;}},15000);const refs=prepared.refs.map(([key,b])=>[key,b.slice(0)]);worker.postMessage({type:'generate',jobId:job.id,planId:job.planId,plan:prepared.plan,refs,regenIndex:job.regenIndex},refs.map(x=>x[1]));voiceDirty=false;}catch(e){if(id===serial){endTimer();voiceDirty=true;activeJob=null;finishGen('Generation failed: '+e.message,false);$('result-status').textContent='Generation setup failed: '+e.message;logDiag('GEN SETUP ERROR | '+(e.stack||e.message));phaseSet('ready');}}}
 $('generate').onclick=()=>{if(phase!=='ready'||refBusy)return;let plan;try{plan=planForText();}catch(e){$('result-status').textContent=e.message;return;}const text=$('text').value.trim(),id=++jobSequence;const job={id,planId:'plan-'+id,requestedAt:performance.now(),text,plan,strength:Number($('exaggeration').value),split:$('split-sentences').checked,backend:$('device').value,normalize:$('normalize-ref').checked,gate:$('gate-ref').checked,combine:$('combine-refs').checked};logDiag('REQUEST | job '+job.id+'; segments='+plan.length+'; previous jobs on engine='+loadJobs);if(loadJobs>0&&$('reload-each').checked){restartEngine('Reloading inference engine before next generation.',job);$('gen-stage').textContent='Request '+job.id+' queued: reloading inference engine from saved files';$('gen-last').textContent='Waiting for fresh engine';$('gen-clock').textContent='0s';$('gen-stage-clock').textContent='—';$('gen-job').textContent=String(job.id);for(const id of ['voice-progress','speech-progress','decode-progress'])bar(id,0);$('voice-detail').textContent=$('speech-detail').textContent=$('decode-detail').textContent='Pending';$('result-status').textContent='Reloading cached model before speech generation; follow model loading diagnostics above.';return;}runGeneration(job);};
-const EMOTIONS=['neutral','angry','scared','nervous','happy','sad','whispering','shouting','excited','sarcastic','monotone'];
-const SCRIPT_MAX=16000, SEGMENT_MAX=160, MAX_SEGMENTS=120;
-function splitText(text,limit=SEGMENT_MAX,eachSentence=false){
- const sentences=text.match(/[^.!?\n]+[.!?]*|[.!?]+|\n+/g)||[text];const out=[];let current='';
- for(let phrase of sentences){phrase=phrase.trim();if(!phrase)continue;while(phrase.length>limit){let cut=phrase.lastIndexOf(' ',limit);if(cut<1)cut=limit;if(current){out.push(current);current='';}out.push(phrase.slice(0,cut).trim());phrase=phrase.slice(cut).trim();}if(!phrase)continue;if(current&&(eachSentence||current.length+1+phrase.length>limit)){out.push(current);current='';}current+=(current?' ':'')+phrase;}if(current)out.push(current);return out;
-}
-function compileScript(text,{strength=50,split=false,dict=[]}={}){
- if(!text.trim()||text.length>SCRIPT_MAX)throw Error('Enter 1–'+SCRIPT_MAX+' characters.');
- const overrides=[];text=text.replace(/\[pronounce\s*=\s*"([^"\[\]]+)"\]([^\[\]]+)\[\/pronounce\]/gi,(_,say)=>{overrides.push(say);return '\uE000'+(overrides.length-1)+'\uE001';});
- const base={style:'active',strength,pitch:0,speed:100,volume:100},state={...base},plan=[];
- const correction=(t)=>{const lookup=new Map(dict.filter(r=>r.word&&r.say).map(r=>[r.word.toLowerCase(),r.say]));if(lookup.size){const alternatives=[...lookup.keys()].sort((a,b)=>b.length-a.length).map(w=>w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));const regex=new RegExp('(?<![\\p{L}\\p{N}_])(?:'+alternatives.join('|')+')(?![\\p{L}\\p{N}_])','giu');t=t.split(/(\uE000\d+\uE001)/g).map(part=>/^\uE000\d+\uE001$/.test(part)?part:part.replace(regex,m=>lookup.get(m.toLowerCase())??m)).join('');}return t.replace(/\uE000(\d+)\uE001/g,(_,i)=>overrides[Number(i)]??'');};
- let pending='';function flush(){const t=correction(pending).trim();pending='';if(!t)return;for(const chunk of (!split&&t.length<=240?[t]:splitText(t,SEGMENT_MAX,split)))plan.push({kind:'speech',text:chunk,...state});}
- for(const token of text.split(/(\[[^\[\]]*\])/g)){if(!token)continue;if(token[0]!=='['){if(/[\[\]]/.test(token))throw Error('Unclosed or nested script command.');pending+=token;continue;}
-  const raw=token.slice(1,-1).trim(),cmd=raw.toLowerCase();flush();
-  if(cmd==='reset'){Object.assign(state,base);continue;}
-  const em=cmd.match(/^([a-z]+)(?:=(\d+(?:\.\d+)?)%)?$/);if(em&&EMOTIONS.includes(em[1])){state.style=em[1];state.strength=em[2]===undefined?strength:Number(em[2]);if(state.strength<0||state.strength>100)throw Error('Emotion exaggeration must be 0–100%.');continue;}
-  const pp=cmd.match(/^pitch([+-]\d+(?:\.\d+)?)$/);if(pp){state.pitch=Number(pp[1]);if(Math.abs(state.pitch)>12)throw Error('Pitch must be between -12 and +12 semitones.');continue;}
-  const v=cmd.match(/^(speed|volume)=(\d+(?:\.\d+)?)%$/);if(v){const value=Number(v[2]);if(v[1]==='speed'&&(value<50||value>200)||v[1]==='volume'&&(value<0||value>100))throw Error('Speed 50–200%; volume 0–100%.');state[v[1]]=value;continue;}
-  const pause=cmd.match(/^pause=(\d+(?:\.\d+)?)(ms|s)$/);if(pause){const ms=Number(pause[1])*(pause[2]==='s'?1000:1);if(ms>10000)throw Error('Each pause is limited to 10 seconds.');plan.push({kind:'pause',ms});continue;}
-  throw Error('Unknown command ['+raw+'].');
- }flush();if(!plan.some(p=>p.kind==='speech'))throw Error('Script contains no speech.');if(plan.length>MAX_SEGMENTS)throw Error('Too many segments (maximum '+MAX_SEGMENTS+').');return plan;
-}
-
 // v0.5.9: voice profiles and script authoring. Uses the existing voice DB schema.
 let dictionary=[],activeProfile='',refRevision=0,lastCompletedJob=null,latestSegmentJob=null;
 const profileEls=['builtin-voice','use-builtin','profile-name','profile-style','save-style','profile-select','style-reference','activate-style','preview-style','combine-refs','normalize-ref','gate-ref','rename-voice','duplicate-voice','export-profile','import-profile-button','command-select','insert-command','preview-script','dict-word','dict-say','dict-scope','dict-add','dict-export','dict-import-button','segment-select','regen-segment'];
@@ -564,7 +443,7 @@ function planForText(){const plan=compileScript($('text').value,{strength:Number
 $('insert-command').onclick=()=>{const e=$('text'),start=e.selectionStart??e.value.length,end=e.selectionEnd??start,tag=$('command-select').value;e.setRangeText(tag,start,end,'end');e.dispatchEvent(new Event('input'));e.focus();};
 $('preview-script').onclick=()=>{try{const plan=planForText();$('script-plan').textContent=plan.map((p,i)=>p.kind==='pause'?(i+1)+'. Pause '+p.ms+' ms':(i+1)+'. '+p.style+' · exaggeration '+p.strength+'% · pitch '+p.pitch+' · speed '+p.speed+'% · volume '+p.volume+'%\n'+p.text).join('\n');$('script-status').textContent=plan.length+' segments · ready to generate.';}catch(e){$('script-status').textContent=e.message;$('script-plan').textContent='';}};
 async function prepareScriptJob(job){const refs=new Map(),resolved=new Map(),normalize=job.normalize,gate=job.gate;const get=async(style)=>{if(resolved.has(style))return resolved.get(style);let key,buffer;if(style==='active'||style==='neutral'&&!activeProfile){key='active:'+refRevision;buffer=referenceBuffer||await decodeReference(sampleBytes('turbo-neutral').buffer);if(job.combine&&activeProfile){const current=voiceLibrary.get(activeVoiceId);if(current)return get(current.style||'neutral');}}else{const matches=profileMembers(activeProfile).filter(m=>m.style===style);if(!matches.length)throw Error('Missing '+style+' reference');const selected=matches.find(m=>m.id===activeVoiceId)||matches[0];key='saved:'+selected.id;if(job.combine&&matches.length>1){const sorted=[selected,...matches.filter(m=>m.id!==selected.id)].slice(0,6),arrays=[];let n=0;for(const m of sorted){const a=new Float32Array(await readVoice(m));const take=Math.min(a.length,Math.floor(REF_MAX*REF_RATE/sorted.length));arrays.push(a.subarray(0,take));n+=take;}const out=new Float32Array(n);let pos=0;for(const a of arrays){out.set(a,pos);pos+=a.length;}buffer=out.buffer;key='combined:'+sorted.map(m=>m.id).join(',');}else buffer=await readVoice(selected);}key+=':'+Number(normalize)+Number(gate);if(!refs.has(key)){const b=cleanRef(buffer,normalize,gate);validateReferenceBuffer(b);refs.set(key,b.slice(0));}resolved.set(style,key);return key;};const result=[];for(const p of job.plan){result.push(p.kind==='pause'?p:{...p,refKey:await get(p.style)});}return {plan:result,refs:[...refs]};}
-function drawSegments(job){const el=$('segment-select');el.replaceChildren();job.plan.forEach((p,i)=>{if(p.kind!=='speech')return;const opt=document.createElement('option');opt.value=String(i);opt.textContent=(i+1)+'. '+p.text.slice(0,90);el.append(opt);});$('segment-status').textContent='Latest completed passage: '+job.plan.length+' segments. Segment audio retained in CPU memory until the next passage or engine reset.';extensionControls();}
+function drawSegments(job){const el=$('segment-select');el.replaceChildren();job.plan.forEach((p,i)=>{if(p.kind!=='speech')return;const opt=document.createElement('option');opt.value=String(i);opt.textContent=(i+1)+'. '+p.sourceText.slice(0,90);el.append(opt);});$('segment-status').textContent='Latest completed passage: '+job.plan.length+' segments. Segment audio retained in CPU memory until the next passage or engine reset.';extensionControls();}
 $('regen-segment').onclick=()=>{if(phase!=='ready'||!latestSegmentJob||latestSegmentJob.engine!==serial)return;const index=Number($('segment-select').value);if(latestSegmentJob.plan[index]?.kind!=='speech')return;const job={...latestSegmentJob,id:++jobSequence,requestedAt:performance.now(),regenIndex:index};runGeneration(job);};
 loadDictionary();drawDictionary();drawProfiles();extensionControls();
 
