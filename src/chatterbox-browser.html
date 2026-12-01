@@ -173,6 +173,7 @@ async function refreshModelCache(){
    $('cache-state').textContent=status.present+' / '+status.required+' pinned CPU files installed';
    $('cache-size').textContent=displayBytes(status.installed)+' of '+displayBytes(status.total)+(status.partial?' · '+displayBytes(status.partial)+' staged':'');
    $('storage').textContent=displayBytes(status.free)+' available on device';
+   if(status.downloading&&phase==='idle'&&!cacheBusy){cachedComplete=false;startLoad(false);}
   }catch(error){
    if(scan!==scanNumber)return;
    $('cache-state').textContent=error.message;
@@ -286,8 +287,8 @@ setupNativeUi();updateFileList();refreshModelCache();
 const WORKER_CODE=__VOICE_WORKER__;
 function stopDownloadMonitor(){if(downloadTimer!==null){clearInterval(downloadTimer);downloadTimer=null;}}
 function endTimer(){if(timer!==null){clearInterval(timer);timer=null;}if(ackTimer!==null){clearTimeout(ackTimer);ackTimer=null;}}
-function cleanup(msg){latestSegmentJob=null;pendingJob=null;activeJob=null;loadJobs=0;recovering=false;if(genActive)finishGen(msg,false);if(phase==='loading'){loadFinish=performance.now();loadNote(msg);}workerStarted=0;heartAt=0;serial++;if(prepAbort)prepAbort.abort();prepAbort=null;preparing=false;initStage=false;if(worker)worker.terminate();worker=null;if(workerUrl)URL.revokeObjectURL(workerUrl);workerUrl=null;if(nativeBridge)nativeBridge.request('unload').catch(e=>logDiag(e.message));voiceDirty=true;endTimer();stopDownloadMonitor();$('download-details').hidden=true;$('progress').hidden=true;$('status').textContent=msg;phaseSet('idle');}
-$('stop').onclick=()=>{cleanup('Model stopped and unloaded. Saved audio is retained.');$('result-status').textContent='Stopped.';refreshModelCache();};
+function cleanup(msg,cancelDownload=false){latestSegmentJob=null;pendingJob=null;activeJob=null;loadJobs=0;recovering=false;if(genActive)finishGen(msg,false);if(phase==='loading'){loadFinish=performance.now();loadNote(msg);}workerStarted=0;heartAt=0;serial++;if(prepAbort)prepAbort.abort();prepAbort=null;preparing=false;initStage=false;if(worker)worker.terminate();worker=null;if(workerUrl)URL.revokeObjectURL(workerUrl);workerUrl=null;if(nativeBridge)nativeBridge.request('unload',{cancelDownload}).catch(e=>logDiag(e.message));voiceDirty=true;endTimer();stopDownloadMonitor();$('download-details').hidden=true;$('progress').hidden=true;$('status').textContent=msg;phaseSet('idle');}
+$('stop').onclick=()=>{cleanup('Model stopped and unloaded. Saved audio is retained.',true);$('result-status').textContent='Stopped.';refreshModelCache();};
 function updateDownloadMonitor(){
  const now=performance.now();
  if(now-rateTime>=1000){
@@ -445,7 +446,7 @@ const id=++serial;resetLoadDiag();phaseSet('loading');$('status').textContent=na
   }
  }catch(e){logDiag('MESSAGE HANDLER ERROR | '+(e.stack||e.message));const msg='App response handling failed: '+e.message;cleanup(msg);$('result-status').textContent=msg+' Reload saved model to retry.';}
  };
- worker.postMessage({type:'load',device:$('device').value,threads:Number($('native-threads').value),manual:fromDevice,files:fromDevice?[...manualFiles]:[],entries:preflightEntries});
+ worker.postMessage({type:'load',download:!cachedComplete,device:$('device').value,threads:Number($('native-threads').value),manual:fromDevice,files:fromDevice?[...manualFiles]:[],entries:preflightEntries});
 }
 
 const historyRows=new Map();let historyDB=null,historyFallback=false,selectedRecording=null,historyQueue=Promise.resolve(),playSerial=0;

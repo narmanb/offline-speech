@@ -38,7 +38,6 @@ public final class MainActivity extends Activity {
     private final ExecutorService exportThread=Executors.newSingleThreadExecutor();
     private NativeChatterbox.Cancellation token=new NativeChatterbox.Cancellation();
     private NativeChatterbox engine;
-    private NativeModelStore store;
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private Reply pendingImport,pendingSave;
@@ -121,6 +120,7 @@ public final class MainActivity extends Activity {
         String method=request.getString("method");
         switch(method) {
             case "unload" -> {
+                if(request.optBoolean("cancelDownload")) ModelDownloadService.cancelCurrent();
                 token.cancel();
                 token=new NativeChatterbox.Cancellation();
                 engineThread.execute(()->{closeEngine(); reply.done(null);});
@@ -169,8 +169,10 @@ public final class MainActivity extends Activity {
             }
             case "inventory","load","delete","prepare","speak" -> {
                 var job=token;
+                ModelInstallJob download=method.equals("load") && request.optBoolean("download")
+                    ? ModelDownloadService.download(this) : null;
                 engineThread.execute(()->{
-                    try { job.check(); reply.done(execute(method,request,reply,job)); }
+                    try { job.check(); reply.done(execute(method,request,reply,job,download)); }
                     catch(Exception error) { reply.fail(error); }
                     catch(OutOfMemoryError error) { closeEngine(); reply.fail(new Exception("Native engine exceeded available memory",error),true); }
                 });
@@ -179,16 +181,19 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private JSONObject execute(String method,JSONObject request,Reply reply,NativeChatterbox.Cancellation job) throws Exception {
+    private JSONObject execute(String method,JSONObject request,Reply reply,NativeChatterbox.Cancellation job,
+                               ModelInstallJob download) throws Exception {
         switch(method) {
-            case "inventory": return modelStore().inventory();
+            case "inventory": return modelStore().inventory().put("downloading",ModelDownloadService.active());
             case "delete":
                 closeEngine();
                 modelStore().delete(job);
                 return modelStore().inventory();
             case "load":
                 closeEngine();
-                modelStore().install(request.optBoolean("download"),job,reply::progress);
+                if(download!=null) download.await(job,reply::progress);
+                else modelStore().install(false,job,reply::progress);
+                job.check();
                 reply.event("initializing","",0);
                 int threads=request.optInt("threads",2);
                 if(!Set.of(1,2,4,6,8).contains(threads)) throw new IllegalArgumentException("Unsupported CPU thread count");
@@ -229,9 +234,7 @@ public final class MainActivity extends Activity {
     }
 
     private NativeModelStore modelStore() throws Exception {
-        if(store==null) store=new NativeModelStore(getNoBackupFilesDir().toPath().resolve("models"),
-            getAssets().open("chatterbox-manifest.json"));
-        return store;
+        return ModelDownloadService.modelStore(this);
     }
 
     private NativeChatterbox requireEngine() {

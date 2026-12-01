@@ -91,11 +91,13 @@ try{
    onmessage:null,
    postMessage(value){
     const m=JSON.parse(value),{id}=m;
-    window.observeBridge({method:m.method,key:m.key,hasAudio:!!m.audio});
+    window.observeBridge({method:m.method,key:m.key,hasAudio:!!m.audio,cancelDownload:m.cancelDownload});
     const respond=(type,data)=>this.onmessage({data:JSON.stringify({id,type,data})});
     setTimeout(()=>{
      switch(m.method){
-      case 'inventory': respond('result',{present:13,required:13,total:1550000000,installed:1550000000,partial:0,free:2000000000});break;
+      case 'inventory':
+       respond('result',{present:13,required:13,total:1550000000,installed:1550000000,partial:0,free:2000000000,downloading:location.search==='?reattach'});
+       break;
       case 'load':
        respond('initializing',{});
        for(const name of ['embed_tokens','speech_encoder','language_model','conditional_decoder'])respond('session-ready',{name,ms:40});
@@ -137,7 +139,14 @@ try{
  await native.$eval('#stop',el=>el.click());
  await native.waitForFunction(()=>phase==='idle');
  assert.equal(await native.evaluate(()=>historyRows.size),13);
- console.log('Simulated Android bridge with real web worker: load progress, reference bytes sent on cache miss only, WAV storage, unload.');
+ assert.equal(messages.findLast(m=>m.method==='unload').cancelDownload,true,'Stop should explicitly cancel the model download');
+ await native.goto(url+'?reattach');
+ await native.waitForFunction(()=>phase==='ready',{timeout:4000});
+ assert.equal(messages.filter(m=>m.method==='load').length,2,'A recreated page should rejoin the running download automatically');
+ await native.evaluate(()=>cleanup('Worker restarted.'));
+ await native.waitForFunction(()=>phase==='idle');
+ assert.equal(messages.findLast(m=>m.method==='unload').cancelDownload,false,'Worker cleanup must leave the background download running');
+ console.log('Simulated Android bridge: reattaches to active model download, explicit Stop cancels, worker cleanup leaves download running.');
 } finally {
  await browser.close();
  await new Promise(resolve=>server.close(resolve));

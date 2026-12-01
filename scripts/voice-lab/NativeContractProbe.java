@@ -22,6 +22,8 @@ final class NativeContractProbe {
         assert Arrays.equals(tokenizer.encode("a\u0085b"),
             new long[]{6563,255,14,1,15,0,6561,6561}) : "U+0085 should remain a token like in the browser";
 
+        verifyDownloadAttachment();
+
         Path work=Path.of(args[1]);
         byte[] data="verified model unit fixture".getBytes(StandardCharsets.UTF_8);
         String sha=HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(data));
@@ -50,5 +52,30 @@ final class NativeContractProbe {
         store.delete(new NativeChatterbox.Cancellation());
         assert store.inventory().getInt("present")==0;
         System.out.println("Native tokenizer parity fixtures, checksum staging, reuse and cancellation passed.");
+    }
+
+    private static void verifyDownloadAttachment() throws Exception {
+        var download=new ModelInstallJob();
+        download.update("model.onnx",20,100);
+        var originalActivity=new NativeChatterbox.Cancellation();
+        originalActivity.cancel();
+        try {
+            download.await(originalActivity,(file,loaded,total)->{throw new AssertionError("Detached progress listener called");});
+            throw new AssertionError("Destroyed Activity still waiting for the download");
+        } catch(java.util.concurrent.CancellationException expected) { }
+        download.transferToken().check();
+        assert download.canJoin() : "Activity cancellation must preserve the model transfer";
+        download.update("model.onnx",100,100);
+        download.finish();
+        var observed=new java.util.ArrayList<String>();
+        download.await(new NativeChatterbox.Cancellation(),(file,loaded,total)->observed.add(file+":"+loaded));
+        assert observed.equals(java.util.List.of("model.onnx:100")) : "Reattached client must see the saved progress";
+        var stopped=new ModelInstallJob();
+        stopped.cancel();
+        assert !stopped.canJoin() : "An explicit Stop must prevent automatic reconnection";
+        try {
+            stopped.transferToken().check();
+            throw new AssertionError("Explicit Stop did not cancel the transfer");
+        } catch(java.util.concurrent.CancellationException expected) { }
     }
 }

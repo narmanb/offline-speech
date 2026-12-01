@@ -11,6 +11,8 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
@@ -55,7 +57,7 @@ final class NativeModelStore {
             .put("installed",installed).put("partial",partial).put("free",root.toFile().getUsableSpace());
     }
 
-    void install(boolean download,NativeChatterbox.Cancellation cancellation,Progress progress) throws Exception {
+    synchronized void install(boolean download,NativeChatterbox.Cancellation cancellation,Progress progress) throws Exception {
         for(String key:files.keySet()) {
             cancellation.check();
             Entry expected=files.get(key);
@@ -95,7 +97,7 @@ final class NativeModelStore {
         }
     }
 
-    void importFile(String name,InputStream stream,NativeChatterbox.Cancellation cancellation,Progress progress) throws Exception {
+    synchronized void importFile(String name,InputStream stream,NativeChatterbox.Cancellation cancellation,Progress progress) throws Exception {
         try(stream) {
             String key=files.keySet().stream().filter(f->f.equals(name)||f.endsWith("/"+name)).findFirst()
                 .orElseThrow(()->new IOException("Unrecognized model filename: "+name));
@@ -112,7 +114,7 @@ final class NativeModelStore {
         }
     }
 
-    void exportFile(String key,OutputStream output,NativeChatterbox.Cancellation cancellation) throws Exception {
+    synchronized void exportFile(String key,OutputStream output,NativeChatterbox.Cancellation cancellation) throws Exception {
         Entry expected=files.get(key);
         if(expected==null || !verify(path(key),expected,cancellation))
             throw new IOException("Select an installed, verified model file");
@@ -125,7 +127,7 @@ final class NativeModelStore {
         }
     }
 
-    void delete(NativeChatterbox.Cancellation cancellation) throws IOException {
+    synchronized void delete(NativeChatterbox.Cancellation cancellation) throws IOException {
         for(String key:files.keySet()) {
             cancellation.check();
             Files.deleteIfExists(path(key));
@@ -139,7 +141,10 @@ final class NativeModelStore {
     private Path importPath(String key){ return root.resolve(key+".import"); }
 
     private static long size(Path path) throws IOException {
-        return Files.isRegularFile(path)?Files.size(path):0;
+        try {
+            BasicFileAttributes info=Files.readAttributes(path,BasicFileAttributes.class);
+            return info.isRegularFile()?info.size():0;
+        } catch(NoSuchFileException missing) { return 0; }
     }
 
     private void checkSpace(long additional) throws IOException {

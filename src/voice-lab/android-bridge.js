@@ -91,7 +91,8 @@ function setupNativeUi() {
  $('browser-files').hidden=true;
  $('browser-cache-note').hidden=true;
  $('test-gpu').hidden=true;
- $('load-intro').textContent='Original Chatterbox runs on the Android CPU. Install approximately 1.55 GB of verified model files once. Speech and voice references stay on this device.';
+ $('retry').textContent='Reconnect / retry load';
+ $('load-intro').textContent='Original Chatterbox runs on the Android CPU. Install approximately 1.55 GB of verified model files once. The download can continue when you switch apps. Speech and voice references stay on this device.';
  $('native-import').onclick=async()=>{
   if (phase!=='idle'||cacheBusy) return;
   cacheBusy=true;

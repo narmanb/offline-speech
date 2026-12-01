@@ -1,8 +1,12 @@
-# Voice Lab Android 0.6.1 and standalone HTML development release
+# Voice Lab Android 0.6.2 and standalone HTML development release
 
 The Android APK and standalone HTML use the same script editor, profile and dictionary formats, recording history, and waveform renderer. The Android app runs the four Original Chatterbox ONNX graphs using the ARM64 ONNX Runtime CPU provider. The standalone HTML keeps the browser WASM and mixed WebGPU/WASM choices. Every app uses the Original model with a quantized language-model graph and full-precision encoder, embeddings and decoder.
 
 ## Android installation and Galaxy S25 Plus test
+
+Android 0.6.2 runs the model download in a foreground service. Switch apps or enter windowed mode during a download, then return and check that the installed or staged bytes have increased. Android can show a download notification when notifications are allowed. **Stop** cancels the transfer and keeps staged bytes for the next attempt. If Android stops the entire app, reopen Voice Lab and choose **Download / load model** to resume.
+
+The GitHub debug builds use temporary signing keys. Android requires the same signer for an in-place update of **Voice Lab (Debug)**. Export anything you need from 0.6.1 before replacing it. A repeatable in-place release requires a persistent signing key.
 
 Android 0.6.1 fixes an ICU whitespace-regex error that stopped Chatterbox before its first language-model pass. The new dev APK appears as **Voice Lab (Debug)** and installs alongside the original 0.6.0 app. Leave 0.6.0 installed to keep its model files, profiles and recordings. To reuse the model, use **Export model files** in 0.6.0 and **Import verified model files** in 0.6.1. The model can also be downloaded from the new app.
 
