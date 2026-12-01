@@ -120,7 +120,7 @@ test("source archives list only tracked source files, never local untracked ones
 });
 
 test("the pages consume the pinned PRN UI specimen instead of a copied palette", async () => {
-  const { prnuiCss, prnuiSource } = await import("../scripts/prnui.mjs");
+  const { prnuiCss, prnuiSource, PRNUI_SOURCE_FILES } = await import("../scripts/prnui.mjs");
   const { sourceFiles } = await import("../scripts/source.mjs");
   const root = path.resolve(import.meta.dirname || path.dirname(new URL(import.meta.url).pathname), "..");
   const css = prnuiCss(root);
@@ -139,9 +139,9 @@ test("the pages consume the pinned PRN UI specimen instead of a copied palette",
     assert.ok(!/\b20000\b/.test(text), file);
   }
   const files = sourceFiles(root);
-  assert.ok(files.includes("third_party/prnui/prnui.html"));
-  assert.ok(files.includes("third_party/prnui/LICENSE"));
-  assert.ok(!files.some((file) => file === "third_party/prnui" || file.includes("/.git") || file.includes("android")));
+  const archivedSpecimen = files.filter((file) => file === "third_party/prnui" || file.startsWith("third_party/prnui/"));
+  assert.deepEqual(archivedSpecimen, [...PRNUI_SOURCE_FILES].sort());
+  assert.ok(!files.some((file) => file.split("/").includes(".git")));
 });
 
 test("builds link their exact commit only from an unmodified checkout of their own", async (t) => {
