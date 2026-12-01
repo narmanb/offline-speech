@@ -17,6 +17,7 @@
     "preview:hosted": "node scripts/serve-hosted.mjs"
   },
   "devDependencies": {
+    "hash-wasm": "4.12.0",
     "puppeteer-core": "25.16.0"
   },
   "engines": {
