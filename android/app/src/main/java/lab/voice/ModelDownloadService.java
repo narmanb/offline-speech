@@ -16,6 +16,7 @@ import java.util.concurrent.Executors;
 public final class ModelDownloadService extends Service {
     private static final int NOTIFICATION=401;
     private static final String CHANNEL="model-downloads";
+    private static final String START="lab.voice.START_MODEL_DOWNLOAD";
     private static final String STOP="lab.voice.STOP_MODEL_DOWNLOAD";
     private static volatile ModelInstallJob current;
     private static NativeModelStore store;
@@ -41,7 +42,7 @@ public final class ModelDownloadService extends Service {
         ModelInstallJob next=new ModelInstallJob();
         current=next;
         try {
-            context.startForegroundService(new Intent(context,ModelDownloadService.class));
+            context.startForegroundService(new Intent(context,ModelDownloadService.class).setAction(START));
         } catch(RuntimeException error) {
             current=previous;
             next.fail(error);
@@ -63,25 +64,32 @@ public final class ModelDownloadService extends Service {
 
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
         latestStartId=startId;
-        if(intent!=null && STOP.equals(intent.getAction())) {
-            cancelCurrent();
-            if(owned==null) stopSelf(startId);
+        ModelInstallJob requested=current;
+        try {
+            // A queued foreground-service start can outlive the process that launched it.
+            // Always acknowledge the platform start before ending an orphaned request.
+            startForeground(NOTIFICATION,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } catch(RuntimeException error) {
+            if(requested!=null) {
+                requested.cancel();
+                requested.fail(error);
+            }
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
-
-        ModelInstallJob requested=current;
+        if(intent!=null && STOP.equals(intent.getAction())) {
+            if(requested!=null) requested.cancel();
+            if(owned==null || !owned.active() || owned!=requested) {
+                if(requested!=null) requested.fail(new java.util.concurrent.CancellationException("Model download stopped"));
+                stopSelf(startId);
+            }
+            return START_NOT_STICKY;
+        }
         if(requested==null || !requested.active()) {
             stopSelf(startId);
             return START_NOT_STICKY;
         }
         if(owned==requested) return START_NOT_STICKY;
-        try {
-            startForeground(NOTIFICATION,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        } catch(RuntimeException error) {
-            requested.fail(error);
-            stopSelf(startId);
-            return START_NOT_STICKY;
-        }
         owned=requested;
         files.execute(()->{
             try {
@@ -103,7 +111,7 @@ public final class ModelDownloadService extends Service {
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,"Model downloads",NotificationManager.IMPORTANCE_LOW));
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE);
-        PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,ModelDownloadService.class)
+        PendingIntent stop=PendingIntent.getForegroundService(this,1,new Intent(this,ModelDownloadService.class)
             .setAction(STOP),PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this,CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
